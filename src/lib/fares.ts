@@ -1,14 +1,5 @@
-// Fare estimates in Namibian dollars, worked out from the distance between two Windhoek areas.
-// Change the numbers here to set your prices. The driver confirms the final fare at the end of the trip.
-export const FARE = {
-  base: 25, // N$ flag fall
-  perKm: 9, // N$ per km
-  minimum: 50, // N$ lowest fare
-  roadFactor: 1.3, // roads are longer than a straight line
-  roundTo: 5, // round up to the nearest N$5
-  minOfferShare: 0.7, // riders cannot offer less than 70% of the suggested fare
-};
-// The server applies the same prices and limit (supabase/migrations/003_minimum_offer.sql). Change both together.
+// Windhoek areas and small money helpers. Prices are NOT set here: they come from the pricing
+// engine (src/pricing/engine.ts) and the admin-editable pricing_config table.
 
 // Approximate centre points of Windhoek areas and landmarks (good enough for an estimate).
 export const AREAS: { name: string; lat: number; lng: number }[] = [
@@ -50,17 +41,6 @@ export function distanceKm(a: { lat: number; lng: number }, b: { lat: number; ln
   const dLng = toRad(b.lng - a.lng);
   const h = Math.pow(Math.sin(dLat / 2), 2) + Math.cos(toRad(a.lat)) * Math.cos(toRad(b.lat)) * Math.pow(Math.sin(dLng / 2), 2);
   return 2 * R * Math.asin(Math.sqrt(h));
-}
-
-export function estimateFare(from: { lat: number; lng: number } | null, to: { lat: number; lng: number } | null) {
-  if (!from || !to || ![from.lat, from.lng, to.lat, to.lng].every(Number.isFinite)) return null;
-  const km = distanceKm(from, to) * FARE.roadFactor;
-  const raw = Math.max(FARE.minimum, FARE.base + km * FARE.perKm);
-  return { km: Math.round(km * 10) / 10, fare: Math.ceil(raw / FARE.roundTo) * FARE.roundTo };
-}
-
-export function minimumOffer(suggested: number | null | undefined) {
-  return suggested ? Math.ceil(suggested * FARE.minOfferShare) : 1;
 }
 
 export const money = (n: number | null | undefined) => (n == null ? '–' : `N$${Number(n).toFixed(0)}`);

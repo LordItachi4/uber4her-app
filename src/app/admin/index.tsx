@@ -5,6 +5,7 @@ import { openLink, showDialog } from '../../lib/dialog';
 import { useAuth } from '../../lib/auth';
 import { errorText, supabase } from '../../lib/supabase';
 import { RatingBadge } from '../../components/Stars';
+import { PricingAdmin } from '../../components/PricingAdmin';
 import { PASSENGER_LABEL, STATUS_LABEL, type Driver, type Profile, type Ride } from '../../lib/types';
 
 type Incident = {
@@ -19,7 +20,7 @@ type Incident = {
   created_at: string;
 };
 
-type Tab = 'alerts' | 'drivers' | 'rides';
+type Tab = 'alerts' | 'drivers' | 'rides' | 'pricing';
 
 export default function AdminHome() {
   const { signOut } = useAuth();
@@ -67,10 +68,18 @@ export default function AdminHome() {
           { value: 'alerts', label: `Alerts (${incidents.length})` },
           { value: 'drivers', label: `Drivers${pending ? ` (${pending} to check)` : ''}` },
           { value: 'rides', label: 'Rides' },
+          { value: 'pricing', label: 'Pricing' },
         ]}
         value={tab}
         onChange={setTab}
       />
+
+      {tab === 'pricing' && (
+        <PricingAdmin
+          openRequests={rides.filter((r) => r.status === 'requested').length}
+          onlineDrivers={drivers.filter((d) => d.is_online && d.status === 'approved').length}
+        />
+      )}
 
       {tab === 'alerts' && (
         <>

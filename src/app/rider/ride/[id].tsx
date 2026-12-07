@@ -5,7 +5,11 @@ import { LiveMap, type MapPin } from '../../../components/LiveMap';
 import { Button, Card, colors, FareStepper, Note, Row, s, Screen } from '../../../components/ui';
 import { RateBox, RatingBadge } from '../../../components/Stars';
 import { ADMIN_WHATSAPP } from '../../../lib/config';
-import { minimumOffer, money } from '../../../lib/fares';
+import { money } from '../../../lib/fares';
+import { FareBreakdown } from '../../../components/FareBreakdown';
+import { FareChangeBox, NegotiationHistory } from '../../../components/Negotiation';
+import { rankOffers, validatePassengerOffer } from '../../../pricing/negotiation';
+import { usePricingConfig } from '../../../pricing/useQuote';
 import { openLink, showDialog } from '../../../lib/dialog';
 import { useAuth } from '../../../lib/auth';
 import { shareTrip, sos, tripText } from '../../../lib/safety';
@@ -25,6 +29,7 @@ export default function RideScreen() {
   const [newOffer, setNewOffer] = useState('');
   const [offerBusy, setOfferBusy] = useState<string | null>(null);
   const [myRating, setMyRating] = useState<Rating | null | undefined>(undefined);
+  const pricing = usePricingConfig();
 
   const rideDone = ride?.status === 'completed';
   useEffect(() => {
@@ -139,11 +144,29 @@ export default function RideScreen() {
     loadOffers();
   }
 
+  const limits = {
+    recommended: Number(ride.recommended_fare ?? ride.offered_fare),
+    minimum: Number(ride.minimum_fare ?? 1),
+    max_offer: Number(ride.max_offer ?? 5000),
+    max_counter: Number(ride.max_counter ?? 5000),
+  };
+  const changesLeft = Math.max(0, pricing.max_offer_changes - (ride.offer_changes ?? 0));
+  const ranked = rankOffers(offers.map((o) => ({ ...o, amount: Number(o.amount), rating: o.person?.rating_avg })));
+  const cheapest = ranked[0]?.id;
+
+  async function decline(o: OfferView) {
+    setOfferBusy(o.id + '-no');
+    const { error } = await supabase.rpc('decline_offer', { offer: o.id });
+    setOfferBusy(null);
+    if (error) showDialog('Could not decline', errorText(error));
+    loadOffers();
+  }
+
   async function changeOffer() {
     const amount = Number(newOffer);
     if (!amount) return;
-    const lowest = minimumOffer(ride!.fare_estimate);
-    if (amount < lowest) return showDialog('Offer too low', `The lowest offer for this trip is ${money(lowest)}.`);
+    const check = validatePassengerOffer(limits, amount, ride!.offer_changes ?? 0, pricing.max_offer_changes);
+    if (!check.ok) return showDialog('Cannot change your offer', check.message);
     setOfferBusy('change');
     const { error } = await supabase.rpc('change_offer', { ride: ride!.id, amount });
     setOfferBusy(null);
@@ -181,24 +204,40 @@ export default function RideScreen() {
       {ride.status === 'requested' && (
         <>
           <Card title={`Your offer: ${money(ride.offered_fare)}`}>
+            {ride.recommended_fare != null && (
+              <FareBreakdown
+                title="Price when you booked"
+                quote={{ recommended: limits.recommended, minimum: limits.minimum, distance_km: ride.distance_km ?? 0, duration_min: ride.duration_min ?? 0, multiplier: ride.price_multiplier ?? undefined }}
+              />
+            )}
             <Text style={s.hint}>
-              Nearby drivers can accept your price or offer a different one. Pick the offer you like.
-              {ride.fare_estimate ? ` Suggested fare: ${money(ride.fare_estimate)}; lowest offer ${money(minimumOffer(ride.fare_estimate))}.` : ''}
+              Nearby drivers can accept your price or send a counter-offer. Accept the one you like, or decline a counter-offer.
             </Text>
-            <Text style={[s.label, { marginTop: 12 }]}>Change your offer</Text>
-            <FareStepper value={newOffer || String(ride.offered_fare)} min={minimumOffer(ride.fare_estimate)} onChange={setNewOffer} />
-            <Button
-              title="Update offer"
-              kind="secondary"
-              busy={offerBusy === 'change'}
-              disabled={!newOffer || Number(newOffer) === Number(ride.offered_fare)}
-              onPress={changeOffer}
-            />
+            <Text style={[s.label, { marginTop: 12 }]}>Raise or lower your offer</Text>
+            {changesLeft > 0 ? (
+              <>
+                <FareStepper value={newOffer || String(ride.offered_fare)} min={limits.minimum} max={limits.max_offer} step={5} onChange={setNewOffer} />
+                <Button
+                  title="Update offer"
+                  kind="secondary"
+                  busy={offerBusy === 'change'}
+                  disabled={!newOffer || Number(newOffer) === Number(ride.offered_fare)}
+                  onPress={changeOffer}
+                />
+                <Text style={s.hint}>
+                  From {money(limits.minimum)} to {money(limits.max_offer)}. {changesLeft} change{changesLeft === 1 ? '' : 's'} left.
+                </Text>
+              </>
+            ) : (
+              <Text style={s.hint}>You have used all your offer changes for this ride.</Text>
+            )}
           </Card>
           <Text style={[s.label, { fontSize: 16 }]}>Offers from drivers ({offers.length})</Text>
           {offers.length === 0 && <Text style={s.p}>Waiting for drivers to respond…</Text>}
-          {offers.map((o) => {
+          {offers.length > 1 && <Text style={s.hint}>Sorted by price, lowest first.</Text>}
+          {ranked.map((o) => {
             const same = Number(o.amount) === Number(ride.offered_fare);
+            const diff = Number(o.amount) - Number(ride.offered_fare);
             return (
               <Card key={o.id} style={{ borderColor: same ? colors.accent : colors.line }}>
                 <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -213,10 +252,14 @@ export default function RideScreen() {
                   </View>
                   <View style={{ alignItems: 'flex-end' }}>
                     <Text style={{ fontSize: 22, fontWeight: '700', color: colors.ink }}>{money(o.amount)}</Text>
-                    <Text style={[s.hint, { marginTop: 0 }]}>{same ? 'Your price' : 'Counter-offer'}</Text>
+                    <Text style={[s.hint, { marginTop: 0 }]}>
+                      {same ? 'Your price' : `Counter-offer (${diff > 0 ? '+' : '−'}${money(Math.abs(diff))})`}
+                    </Text>
+                    {o.id === cheapest && offers.length > 1 ? <Text style={[s.hint, { marginTop: 0, color: colors.ok }]}>Lowest price</Text> : null}
                   </View>
                 </View>
                 <Button title={`Accept ${money(o.amount)}`} busy={offerBusy === o.id} onPress={() => choose(o)} />
+                {!same && <Button title="Decline" kind="secondary" busy={offerBusy === o.id + '-no'} onPress={() => decline(o)} />}
               </Card>
             );
           })}
@@ -224,6 +267,8 @@ export default function RideScreen() {
       )}
 
       {pins.length > 0 && <LiveMap pins={pins} />}
+
+      {profile && <FareChangeBox ride={ride} meId={profile.id} />}
 
       {driver && driverProfile && ride.status !== 'cancelled' && (
         <Card title="Your driver">
@@ -281,6 +326,8 @@ export default function RideScreen() {
           </Text>
         ))}
       </Card>
+
+      <NegotiationHistory rideId={ride.id} refreshKey={`${ride.offered_fare}-${ride.fare}-${ride.status}-${offers.length}`} />
 
       {live && (
         <>

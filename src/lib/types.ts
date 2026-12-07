@@ -31,6 +31,7 @@ export type Driver = {
   lat: number | null;
   lng: number | null;
   location_at: string | null;
+  min_fare?: number | null; // her own lowest fare (never below the platform minimum)
 };
 
 export type Ride = {
@@ -60,7 +61,45 @@ export type Ride = {
   fare: number | null;
   paid?: boolean;
   paid_at?: string | null;
+  quote_id?: string | null;
+  recommended_fare?: number | null;
+  minimum_fare?: number | null;
+  max_offer?: number | null;
+  max_counter?: number | null;
+  distance_km?: number | null;
+  duration_min?: number | null;
+  price_multiplier?: number | null;
+  commission_pct?: number | null;
+  driver_earnings?: number | null;
+  offer_changes?: number;
   created_at: string;
+};
+
+export type NegotiationAction =
+  | 'requested' | 'offer_changed' | 'driver_accepted' | 'driver_countered' | 'driver_passed' | 'driver_withdrew'
+  | 'rider_declined' | 'rider_accepted' | 'fare_agreed' | 'fare_change_proposed' | 'fare_change_accepted'
+  | 'fare_change_rejected' | 'cancelled';
+
+export type NegotiationEvent = {
+  id: number | string;
+  ride_id: string;
+  actor_id: string | null;
+  actor_role: 'rider' | 'driver' | 'admin' | 'system';
+  action: NegotiationAction;
+  amount: number | null;
+  details: Record<string, unknown>;
+  created_at: string;
+};
+
+export type FareChangeRequest = {
+  id: string;
+  ride_id: string;
+  proposed_by: string;
+  amount: number;
+  reason: string;
+  status: 'pending' | 'accepted' | 'rejected' | 'cancelled';
+  created_at: string;
+  responded_at: string | null;
 };
 
 export type Rating = { id: string; ride_id: string; rater_id: string; ratee_id: string; stars: number; comment: string | null; created_at: string };
@@ -70,7 +109,8 @@ export type RideOffer = {
   ride_id: string;
   driver_id: string;
   amount: number;
-  status: 'pending' | 'chosen' | 'declined' | 'withdrawn';
+  status: 'pending' | 'chosen' | 'declined' | 'withdrawn' | 'rejected';
+  counter_count?: number;
   created_at: string;
 };
 

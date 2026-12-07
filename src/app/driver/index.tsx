@@ -2,7 +2,11 @@ import { useCallback, useEffect, useState } from 'react';
 import { Switch, Text, View } from 'react-native';
 import { Button, Card, colors, FareStepper, Field, Note, Row, s, Screen } from '../../components/ui';
 import { RateBox, RatingBadge } from '../../components/Stars';
-import { money } from '../../lib/fares';
+import { distanceKm, money } from '../../lib/fares';
+import { FareChangeBox, NegotiationHistory } from '../../components/Negotiation';
+import { driverEarnings, type PricingConfig } from '../../pricing/engine';
+import { canDriverAccept, driverFloor, validateCounter } from '../../pricing/negotiation';
+import { usePricingConfig } from '../../pricing/useQuote';
 import { openLink, showDialog } from '../../lib/dialog';
 import { useAuth } from '../../lib/auth';
 import { mapsLink, watchPosition } from '../../lib/location';
@@ -136,6 +140,7 @@ function Application({ existing, onDone }: { existing: Driver | null; onDone: ()
 
 function OnDuty({ driver, me, onEditDocs, signOut }: { driver: Driver; me: Profile; onEditDocs: () => void; signOut: () => void }) {
   const [open, setOpen] = useState<Ride[]>([]);
+  const pricing = usePricingConfig();
   const [current, setCurrent] = useState<Ride | null>(null);
   const [rider, setRider] = useState<Profile | null>(null);
   const [myOffers, setMyOffers] = useState<RideOffer[]>([]);
@@ -154,7 +159,7 @@ function OnDuty({ driver, me, onEditDocs, signOut }: { driver: Driver; me: Profi
     const mine = rides.find((r) => r.driver_id === me.id) ?? null;
     setCurrent(mine);
     setOpen(rides.filter((r) => r.status === 'requested'));
-    const { data: offers } = await supabase.from('ride_offers').select('*').eq('driver_id', me.id).eq('status', 'pending');
+    const { data: offers } = await supabase.from('ride_offers').select('*').eq('driver_id', me.id);
     setMyOffers((offers as RideOffer[]) ?? []);
     const [{ data: completed }, { data: myRatings }] = await Promise.all([
       supabase.from('rides').select('*').eq('driver_id', me.id).eq('status', 'completed').order('created_at', { ascending: false }).limit(100),
@@ -236,6 +241,13 @@ function OnDuty({ driver, me, onEditDocs, signOut }: { driver: Driver; me: Profi
     );
   }
 
+  // Nearest pickups first; hide requests she passed on.
+  const here = driver.lat != null && driver.lng != null ? { lat: driver.lat, lng: driver.lng } : null;
+  const away = (r: Ride) => (here && r.pickup_lat != null && r.pickup_lng != null ? distanceKm(here, { lat: r.pickup_lat, lng: r.pickup_lng }) : 999);
+  const visibleOpen = open
+    .filter((r) => myOffers.find((o) => o.ride_id === r.id)?.status !== 'rejected')
+    .sort((a, b) => away(a) - away(b));
+
   const expiringSoon = (['permit_expiry', 'prdp_expiry', 'roadworthy_expiry', 'insurance_expiry'] as const).filter(
     (k) => new Date(driver[k]).getTime() - Date.now() < 30 * 864e5,
   );
@@ -255,6 +267,9 @@ function OnDuty({ driver, me, onEditDocs, signOut }: { driver: Driver; me: Profi
 
       {expiringSoon.length > 0 && <Note>A document expires within 30 days. Renew it and update your documents so you are not paused.</Note>}
 
+      {current && <FareChangeBox ride={current} meId={me.id} />}
+      {current && <NegotiationHistory rideId={current.id} refreshKey={`${current.fare}-${current.status}`} />}
+
       {current ? (
         <Card title={`Current ride · ${current.code}`} style={{ borderColor: colors.accent }}>
           <Row label="Rider" value={rider?.full_name ?? '…'} />
@@ -263,6 +278,7 @@ function OnDuty({ driver, me, onEditDocs, signOut }: { driver: Driver; me: Profi
           <Row label="Drop-off" value={current.dropoff_text} />
           <Row label="Payment" value={PAYMENT_LABEL[current.payment_method]} />
           <Row label="Agreed fare" value={money(current.fare)} />
+          {current.driver_earnings != null && <Row label="You earn" value={`${money(current.driver_earnings)} after ${current.commission_pct ?? 0}% commission`} />}
           {current.notes ? <Row label="Notes" value={current.notes} /> : null}
           <Text style={[s.label, { marginTop: 10 }]}>Check these names at pickup. Only these people may ride:</Text>
           {current.passengers.map((p, i) => (
@@ -300,10 +316,18 @@ function OnDuty({ driver, me, onEditDocs, signOut }: { driver: Driver; me: Profi
         </Card>
       ) : driver.is_online ? (
         <>
-          <Text style={[s.label, { fontSize: 16, marginTop: 6 }]}>Ride requests</Text>
-          {open.length === 0 && <Text style={s.p}>No requests right now. New ones appear here automatically.</Text>}
-          {open.map((r) => (
-            <RequestCard key={r.id} ride={r} rider={people[r.rider_id]} myOffer={myOffers.find((o) => o.ride_id === r.id)} onDone={load} />
+          <Text style={[s.label, { fontSize: 16, marginTop: 6 }]}>Ride requests near you</Text>
+          {visibleOpen.length === 0 && <Text style={s.p}>No requests right now. New ones appear here automatically.</Text>}
+          {visibleOpen.map((r) => (
+            <RequestCard
+              key={r.id}
+              ride={r}
+              rider={people[r.rider_id]}
+              myOffer={myOffers.find((o) => o.ride_id === r.id)}
+              driver={driver}
+              pricing={pricing}
+              onDone={load}
+            />
           ))}
         </>
       ) : (
@@ -319,19 +343,47 @@ function OnDuty({ driver, me, onEditDocs, signOut }: { driver: Driver; me: Profi
 
       {done.length > 0 && <Earnings rides={done} />}
 
+      <MinimumFare driver={driver} pricing={pricing} />
+
       <Button title="Update my documents" kind="secondary" onPress={onEditDocs} style={{ marginTop: 20 }} />
       <Button title="Sign out" kind="secondary" onPress={signOut} />
     </Screen>
   );
 }
 
-// One open request: accept at the rider's price, or send a counter-offer.
-function RequestCard({ ride, rider, myOffer, onDone }: { ride: Ride; rider?: Profile; myOffer?: RideOffer; onDone: () => void }) {
-  const [counter, setCounter] = useState(String(Number(ride.offered_fare) + 10));
+// One open request: accept at the rider's price, send a counter-offer, or pass.
+// The rules (her minimum, the platform minimum, counter limits) come from src/pricing/negotiation.ts
+// and are enforced again by the server.
+function RequestCard({ ride, rider, myOffer, driver, pricing, onDone }: {
+  ride: Ride; rider?: Profile; myOffer?: RideOffer; driver: Driver; pricing: PricingConfig; onDone: () => void;
+}) {
+  const limits = {
+    recommended: Number(ride.recommended_fare ?? ride.offered_fare),
+    minimum: Number(ride.minimum_fare ?? 1),
+    max_offer: Number(ride.max_offer ?? 5000),
+    max_counter: Number(ride.max_counter ?? 5000),
+  };
+  const offered = Number(ride.offered_fare);
+  const floor = driverFloor(limits, driver.min_fare);
+  const acceptCheck = canDriverAccept(limits, offered, driver.min_fare);
+  const countersUsed = myOffer?.counter_count ?? 0;
+  const countersLeft = Math.max(0, pricing.max_counters_per_driver - countersUsed);
+  const pending = myOffer?.status === 'pending' ? myOffer : undefined;
+  const declined = myOffer?.status === 'declined' ? myOffer : undefined;
+  const startCounter = Math.min(limits.max_counter, Math.max(floor, limits.recommended > offered ? limits.recommended : offered + 10));
+  const [counter, setCounter] = useState(String(startCounter));
+  const tooLowForMe = floor > limits.max_counter; // her own minimum is above anything this trip can pay
   const [showCounter, setShowCounter] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
+  const here = driver.lat != null && driver.lng != null && ride.pickup_lat != null && ride.pickup_lng != null
+    ? distanceKm({ lat: driver.lat, lng: driver.lng }, { lat: ride.pickup_lat, lng: ride.pickup_lng }) * 1.3
+    : null;
 
   async function send(amount: number, key: string) {
+    if (key === 'counter') {
+      const c = validateCounter(limits, offered, amount, driver.min_fare, countersUsed, pricing.max_counters_per_driver);
+      if (!c.ok) return showDialog('Cannot send this price', c.message);
+    }
     setBusy(key);
     const { error } = await supabase.rpc('make_offer', { ride: ride.id, amount });
     setBusy(null);
@@ -339,27 +391,35 @@ function RequestCard({ ride, rider, myOffer, onDone }: { ride: Ride; rider?: Pro
     setShowCounter(false);
     onDone();
   }
-
-  async function withdraw() {
-    if (!myOffer) return;
-    setBusy('withdraw');
-    const { error } = await supabase.rpc('withdraw_offer', { offer: myOffer.id });
+  async function call(fn: 'withdraw_offer' | 'pass_ride', key: string) {
+    setBusy(key);
+    const { error } = fn === 'withdraw_offer'
+      ? await supabase.rpc('withdraw_offer', { offer: myOffer!.id })
+      : await supabase.rpc('pass_ride', { ride: ride.id });
     setBusy(null);
-    if (error) showDialog('Could not withdraw', errorText(error));
+    if (error) showDialog('Something went wrong', errorText(error));
     onDone();
   }
 
   return (
-    <Card style={myOffer ? { borderColor: colors.accent } : undefined}>
+    <Card style={pending ? { borderColor: colors.accent } : undefined}>
       <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 12 }}>
-        <Text style={{ fontWeight: '600', color: colors.ink, flexShrink: 1 }}>
-          {ride.pickup_text} → {ride.dropoff_text}
-        </Text>
+        <View style={{ flexShrink: 1 }}>
+          <Text style={{ fontWeight: '600', color: colors.ink }}>Pickup: {ride.pickup_text}</Text>
+          <Text style={{ fontWeight: '600', color: colors.ink, marginTop: 2 }}>Drop-off: {ride.dropoff_text}</Text>
+        </View>
         <View style={{ alignItems: 'flex-end' }}>
-          <Text style={{ fontSize: 22, fontWeight: '700', color: colors.ink }}>{money(ride.offered_fare)}</Text>
+          <Text style={{ fontSize: 22, fontWeight: '700', color: colors.ink }}>{money(offered)}</Text>
           <Text style={[s.hint, { marginTop: 0 }]}>rider offers</Text>
         </View>
       </View>
+      <Text style={s.hint}>
+        Trip {ride.distance_km != null ? `${Number(ride.distance_km).toFixed(1)} km · ${Math.round(Number(ride.duration_min ?? 0))} min` : 'distance unknown'}
+        {here != null ? ` · pickup about ${here.toFixed(1)} km from you` : ''}
+      </Text>
+      <Text style={s.hint}>
+        Recommended {money(limits.recommended)} · you would earn {money(driverEarnings(pricing, offered))} after {pricing.commission_pct}% commission
+      </Text>
       <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center', marginTop: 4 }}>
         <Text style={{ color: colors.ink, fontSize: 13 }}>{rider?.full_name ?? 'Rider'}</Text>
         <RatingBadge avg={rider?.rating_avg} count={rider?.rating_count} />
@@ -370,33 +430,77 @@ function RequestCard({ ride, rider, myOffer, onDone }: { ride: Ride; rider?: Pro
       </Text>
       <Text style={s.hint}>
         {PAYMENT_LABEL[ride.payment_method]}
-        {ride.fare_estimate ? ` · suggested ${money(ride.fare_estimate)}` : ''}
         {ride.notes ? ` · ${ride.notes}` : ''}
       </Text>
 
-      {myOffer ? (
+      {declined && !showCounter && (
+        <Note>The rider declined your price of {money(declined.amount)}. You can accept her price, send another price, or pass.</Note>
+      )}
+
+      {pending ? (
         <>
           <Note tone="info">
-            You offered {money(myOffer.amount)}. Waiting for the rider to choose.
+            You offered {money(pending.amount)}. Waiting for the rider to choose.
           </Note>
-          {Number(myOffer.amount) !== Number(ride.offered_fare) && (
-            <Button title={`Match her price, ${money(ride.offered_fare)}`} busy={busy === 'accept'} onPress={() => send(Number(ride.offered_fare), 'accept')} />
+          {Number(pending.amount) !== offered && acceptCheck.ok && (
+            <Button title={`Match her price, ${money(offered)}`} busy={busy === 'accept'} onPress={() => send(offered, 'accept')} />
           )}
-          <Button title="Withdraw my offer" kind="secondary" busy={busy === 'withdraw'} onPress={withdraw} />
+          <Button title="Withdraw my offer" kind="secondary" busy={busy === 'withdraw'} onPress={() => call('withdraw_offer', 'withdraw')} />
         </>
       ) : showCounter ? (
         <>
           <Text style={[s.label, { marginTop: 10 }]}>Your price</Text>
-          <FareStepper value={counter} onChange={setCounter} />
+          <FareStepper value={counter} min={floor} max={limits.max_counter} step={5} onChange={setCounter} />
+          <Text style={[s.hint, { marginTop: -6 }]}>
+            From {money(floor)} to {money(limits.max_counter)} · {countersLeft} counter-offer{countersLeft === 1 ? '' : 's'} left · you would earn{' '}
+            {money(driverEarnings(pricing, Number(counter) || 0))}
+          </Text>
           <Button title={`Send offer of ${money(Number(counter) || 0)}`} busy={busy === 'counter'} disabled={!Number(counter)} onPress={() => send(Number(counter), 'counter')} />
           <Button title="Back" kind="secondary" onPress={() => setShowCounter(false)} />
         </>
       ) : (
         <>
-          <Button title={`Accept for ${money(ride.offered_fare)}`} busy={busy === 'accept'} onPress={() => send(Number(ride.offered_fare), 'accept')} />
-          <Button title="Offer a different price" kind="secondary" onPress={() => setShowCounter(true)} />
+          {acceptCheck.ok ? (
+            <Button title={`Accept for ${money(offered)}`} busy={busy === 'accept'} onPress={() => send(offered, 'accept')} />
+          ) : (
+            <Note>{acceptCheck.message}</Note>
+          )}
+          {tooLowForMe ? (
+            <Text style={s.hint}>This trip can pay at most {money(limits.max_counter)}, which is below your minimum. You can pass.</Text>
+          ) : countersLeft > 0 ? (
+            <Button title="Offer a different price" kind="secondary" onPress={() => { setCounter(String(startCounter)); setShowCounter(true); }} />
+          ) : (
+            <Text style={s.hint}>You have used all your counter-offers for this ride.</Text>
+          )}
+          <Button title="Pass" kind="secondary" busy={busy === 'pass'} onPress={() => call('pass_ride', 'pass')} />
         </>
       )}
+    </Card>
+  );
+}
+
+// Her own lowest fare. She is never asked to drive below it, and it can never be below the
+// platform minimum for a trip (the higher of the two always applies).
+function MinimumFare({ driver, pricing }: { driver: Driver; pricing: PricingConfig }) {
+  const [value, setValue] = useState(driver.min_fare != null ? String(driver.min_fare) : '');
+  const [busy, setBusy] = useState(false);
+  async function save(v: number | null) {
+    setBusy(true);
+    // The driver row updates live, so the screen picks up the new value by itself.
+    const { error } = await supabase.from('drivers').update({ min_fare: v }).eq('id', driver.id);
+    setBusy(false);
+    if (error) return showDialog('Could not save', errorText(error));
+    showDialog('Saved', v == null ? 'Your minimum is removed.' : `You will not be asked to accept rides below ${money(v)}.`);
+  }
+  return (
+    <Card title="My minimum fare">
+      <Text style={s.hint}>
+        You will not be offered Accept on rides below this amount. The platform minimum per trip (at least {money(pricing.min_fare)}) always applies too.
+        {driver.min_fare != null ? ` Now: ${money(driver.min_fare)}.` : ' Not set.'}
+      </Text>
+      <FareStepper value={value || String(pricing.min_fare)} min={pricing.min_fare} max={2000} step={5} onChange={setValue} />
+      <Button title="Save my minimum" busy={busy} onPress={() => save(Number(value || pricing.min_fare))} />
+      {driver.min_fare != null && <Button title="Remove my minimum" kind="secondary" onPress={() => { setValue(''); save(null); }} />}
     </Card>
   );
 }
@@ -447,12 +551,13 @@ function Earnings({ rides }: { rides: Ride[] }) {
   const startOfDay = new Date();
   startOfDay.setHours(0, 0, 0, 0);
   const weekAgo = Date.now() - 7 * 864e5;
-  const sum = (list: Ride[]) => list.reduce((t, r) => t + Number(r.fare ?? 0), 0);
+  // What she keeps: the agreed fare minus platform commission.
+  const sum = (list: Ride[]) => list.reduce((t, r) => t + Number(r.driver_earnings ?? r.fare ?? 0), 0);
   const today = rides.filter((r) => new Date(r.created_at) >= startOfDay);
   const week = rides.filter((r) => new Date(r.created_at).getTime() >= weekAgo);
   const unpaid = rides.filter((r) => !r.paid);
   return (
-    <Card title="Your earnings">
+    <Card title="Your earnings (after commission)">
       <View style={{ flexDirection: 'row', gap: 12 }}>
         <View style={{ flex: 1 }}>
           <Text style={s.hint}>Today</Text>

@@ -1,12 +1,17 @@
 // Demo backend: an in-memory stand-in for Supabase, used by the web preview
 // (EXPO_PUBLIC_DEMO=1). It mirrors the main rules in supabase/schema.sql so the
 // preview behaves like the real app, but nothing is saved and nothing leaves the browser.
+// Prices use the same pricing engine and negotiation rules as the server (src/pricing).
 import { MAP_CENTER } from './config';
-import { estimateFare, minimumOffer } from './fares';
-import type { Driver, Passenger, Profile, Rating, Ride, RideOffer } from './types';
+import { DEFAULT_PRICING, quoteTrip, roundUp, validatePricingConfig, driverEarnings, type PricingConfig } from '../pricing/engine';
+import { canDriverAccept, driverFloor, validateCounter, validatePassengerOffer } from '../pricing/negotiation';
+import type { Driver, FareChangeRequest, NegotiationEvent, Passenger, Profile, Rating, Ride, RideOffer } from './types';
 
 type Row = Record<string, any>;
-type Tables = { profiles: Profile[]; drivers: Driver[]; rides: Ride[]; ride_offers: RideOffer[]; ratings: Rating[]; incidents: Row[]; push_tokens: Row[] };
+type Tables = {
+  profiles: Profile[]; drivers: Driver[]; rides: Ride[]; ride_offers: RideOffer[]; ratings: Rating[]; incidents: Row[]; push_tokens: Row[];
+  pricing_config: Row[]; pricing_config_history: Row[]; fare_quotes: Row[]; negotiation_events: NegotiationEvent[]; fare_change_requests: FareChangeRequest[];
+};
 type Listener = { table: string; event: string; col?: string; val?: string; cb: (p: { eventType: string; new: Row }) => void };
 
 const IDS = { anna: 'u-anna', maria: 'u-maria', hilma: 'u-hilma', selma: 'u-selma', admin: 'u-admin', ndapewa: 'u-ndapewa' };
@@ -28,6 +33,19 @@ const emails: Record<string, string> = {
   'selma@demo': IDS.selma,
   'admin@demo': IDS.admin,
 };
+
+// Seed trips are priced by the engine, like real ones.
+const nowCfg = (): PricingConfig => ({ ...DEFAULT_PRICING, version: 1 });
+function seedPrices(a: { lat: number; lng: number }, b: { lat: number; lng: number }, at: Date) {
+  const q = quoteTrip(nowCfg(), a, b, { at, openRequests: 1, onlineDrivers: 2 });
+  return {
+    quote_id: null, recommended_fare: q.recommended, fare_estimate: q.recommended, minimum_fare: q.minimum, max_offer: q.max_offer,
+    max_counter: q.max_counter, distance_km: q.distance_km, duration_min: q.duration_min, price_multiplier: q.multiplier, offer_changes: 0,
+  };
+}
+const pastPrices = seedPrices({ lat: -22.59, lng: 17.09 }, { lat: -22.565, lng: 17.1 }, new Date(Date.now() - 26 * 3600e3));
+const openPrices = seedPrices({ lat: -22.615, lng: 17.085 }, { lat: -22.595, lng: 17.095 }, new Date());
+const openOffer = Math.max(openPrices.minimum_fare, openPrices.recommended_fare - 5);
 
 const db: Tables = {
   profiles: [
@@ -62,14 +80,15 @@ const db: Tables = {
     {
       id: 'r-past', code: 'K7Q2ZD', rider_id: IDS.anna, driver_id: IDS.maria, pickup_area: 'Maerua Mall', pickup_text: 'Maerua Mall',
       pickup_lat: -22.59, pickup_lng: 17.09, dropoff_area: 'Klein Windhoek', dropoff_text: 'Klein Windhoek', dropoff_lat: -22.565, dropoff_lng: 17.1,
-      fare_estimate: 70, offered_fare: 70, paid: true, scheduled_at: null, payment_method: 'cash',
+      ...pastPrices, offered_fare: pastPrices.recommended_fare, paid: true, scheduled_at: null, payment_method: 'cash',
       passengers: [{ name: 'Anna Shikongo', type: 'woman' }], trusted_contact_name: null, trusted_contact_phone: null,
-      notes: null, status: 'completed', cancelled_by: null, cancel_reason: null, fare: 70, created_at: ago(60 * 26),
+      notes: null, status: 'completed', cancelled_by: null, cancel_reason: null, fare: pastPrices.recommended_fare,
+      commission_pct: 10, driver_earnings: driverEarnings({ commission_pct: 10 }, pastPrices.recommended_fare), created_at: ago(60 * 26),
     },
     {
       id: 'r-open', code: 'B4M9XT', rider_id: IDS.ndapewa, driver_id: null, pickup_area: 'Grove Mall / Kleine Kuppe',
       pickup_text: 'Grove Mall / Kleine Kuppe', pickup_lat: -22.615, pickup_lng: 17.085, dropoff_area: 'Olympia',
-      dropoff_text: 'Schanzen Rd, Olympia', dropoff_lat: -22.595, dropoff_lng: 17.095, fare_estimate: 60, offered_fare: 55,
+      dropoff_text: 'Schanzen Rd, Olympia', dropoff_lat: -22.595, dropoff_lng: 17.095, ...openPrices, offered_fare: openOffer,
       scheduled_at: null, payment_method: 'ewallet',
       passengers: [{ name: 'Ndapewa Haufiku', type: 'woman' }, { name: 'Tangi Haufiku', type: 'boy' }],
       trusted_contact_name: null, trusted_contact_phone: null, notes: 'Two shopping bags', status: 'requested',
@@ -83,7 +102,35 @@ const db: Tables = {
   ],
   incidents: [],
   push_tokens: [],
+  pricing_config: [{ id: 1, ...nowCfg(), updated_at: ago(60 * 24 * 3), updated_by: null }],
+  pricing_config_history: [{ id: 1, version: 1, settings: { ...nowCfg() }, changed_by: null, changed_at: ago(60 * 24 * 3) }],
+  fare_quotes: [],
+  negotiation_events: [],
+  fare_change_requests: [],
 };
+
+// History for the seed trips.
+let eventSeq = 0;
+function logEvent(ride: string, role: NegotiationEvent['actor_role'], action: NegotiationEvent['action'], amount: number | null, details: Row = {}, actor: string | null = me, at?: string) {
+  const e: NegotiationEvent = { id: ++eventSeq, ride_id: ride, actor_id: actor, actor_role: role, action, amount, details, created_at: at ?? new Date().toISOString() };
+  db.negotiation_events.push(e);
+}
+const pastFare = pastPrices.recommended_fare;
+logEvent('r-past', 'rider', 'requested', pastFare, { recommended: pastFare, minimum: pastPrices.minimum_fare }, IDS.anna, ago(60 * 26));
+logEvent('r-past', 'driver', 'driver_accepted', pastFare, {}, IDS.maria, ago(60 * 26 - 1));
+logEvent('r-past', 'rider', 'rider_accepted', pastFare, { driver_id: IDS.maria }, IDS.anna, ago(60 * 26 - 2));
+logEvent('r-past', 'system', 'fare_agreed', pastFare, { commission_pct: 10 }, null, ago(60 * 26 - 2));
+logEvent('r-open', 'rider', 'requested', openOffer, { recommended: openPrices.recommended_fare, minimum: openPrices.minimum_fare }, IDS.ndapewa, ago(3));
+
+const cfg = () => db.pricing_config[0] as PricingConfig;
+function market() {
+  const since = Date.now() - 15 * 60000;
+  return {
+    at: new Date(),
+    openRequests: db.rides.filter((r) => r.status === 'requested' && new Date(r.created_at).getTime() > since).length,
+    onlineDrivers: db.drivers.filter((d) => d.is_online && eligible(d.id)).length,
+  };
+}
 
 let me: string | null = null;
 const authListeners = new Set<(event: string, session: any) => void>();
@@ -123,6 +170,12 @@ function visible(table: keyof Tables): Row[] {
     return db.rides.filter((r) => r.rider_id === me || r.driver_id === me || (r.status === 'requested' && eligible(me)));
   const offeredToMe = (driverId: string) =>
     db.ride_offers.some((o) => o.driver_id === driverId && db.rides.some((r) => r.id === o.ride_id && r.rider_id === me && r.status === 'requested'));
+  const party = (rideId: string) => db.rides.some((r) => r.id === rideId && (r.rider_id === me || r.driver_id === me));
+  if (table === 'pricing_config') return db.pricing_config;
+  if (table === 'pricing_config_history') return [];
+  if (table === 'fare_quotes') return db.fare_quotes.filter((q) => q.rider_id === me);
+  if (table === 'negotiation_events') return db.negotiation_events.filter((e) => e.actor_id === me || party(e.ride_id));
+  if (table === 'fare_change_requests') return db.fare_change_requests.filter((f) => party(f.ride_id));
   if (table === 'ratings') return db.ratings.filter((x) => x.rater_id === me || x.ratee_id === me);
   if (table === 'ride_offers')
     return db.ride_offers.filter((o) => o.driver_id === me || db.rides.some((r) => r.id === o.ride_id && r.rider_id === me));
@@ -174,21 +227,26 @@ class Query implements PromiseLike<any> {
           const p = profileOf(me);
           if (r.rider_id !== me || p?.role !== 'rider') return err('new row violates row-level security policy for table "rides"');
           if (!passengersOk(r.passengers)) return err('Passengers must include at least one woman, all named, at most 4.');
-          if (!(r.offered_fare > 0)) return err('Offer a fare');
-          // Like the server: work out the suggested fare here and enforce the 70% minimum.
-          const est = estimateFare(
-            r.pickup_lat != null ? { lat: r.pickup_lat, lng: r.pickup_lng } : null,
-            r.dropoff_lat != null ? { lat: r.dropoff_lat, lng: r.dropoff_lng } : null,
-          );
-          r.fare_estimate = est?.fare ?? null;
-          if (r.offered_fare < minimumOffer(r.fare_estimate))
-            return err(`The lowest offer for this trip is N$${minimumOffer(r.fare_estimate)} (70% of the suggested N$${r.fare_estimate})`);
+          // Like the server: prices come from a fresh quote, never from the app.
+          const q = db.fare_quotes.find((x) => x.id === r.quote_id && x.rider_id === me);
+          if (!q) return err('Get a price for this trip first');
+          if (new Date(q.expires_at).getTime() < Date.now()) return err('This price has expired. Please check the price again.');
+          const moved = (a: number, b: number) => Math.abs(a - b) > 1e-6;
+          if (moved(q.pickup_lat, r.pickup_lat) || moved(q.pickup_lng, r.pickup_lng) || moved(q.dropoff_lat, r.dropoff_lat) || moved(q.dropoff_lng, r.dropoff_lng))
+            return err('Pickup or drop-off changed. Please check the price again.');
+          Object.assign(r, {
+            recommended_fare: q.recommended, fare_estimate: q.recommended, minimum_fare: q.minimum, max_offer: q.max_offer, max_counter: q.max_counter,
+            distance_km: q.distance_km, duration_min: q.duration_min, price_multiplier: q.multiplier, offer_changes: 0,
+          });
+          const check = validatePassengerOffer(q as any, Number(r.offered_fare));
+          if (!check.ok) return err(check.message);
           Object.assign(r, { id: uid(), code: code(), status: 'requested', driver_id: null, fare: null, cancelled_by: null, cancel_reason: null, created_at: new Date().toISOString() });
+          logEvent(r.id, 'rider', 'requested', r.offered_fare, { recommended: q.recommended, minimum: q.minimum, quote_id: q.id });
           setTimeout(() => demoOffers(r.id), 3000);
         } else if (t === 'drivers') {
           if (r.id !== me) return err('Not allowed');
           Object.assign(r, { status: 'pending', is_online: false, admin_note: null, lat: null, lng: null, location_at: null });
-        } else if (t === 'ride_offers' || t === 'ratings') {
+        } else if (['ride_offers', 'ratings', 'pricing_config', 'pricing_config_history', 'fare_quotes', 'negotiation_events', 'fare_change_requests'].includes(t)) {
           return err('new row violates row-level security policy for table "ride_offers"');
         } else if (t === 'push_tokens') {
           r.user_id = me;
@@ -218,9 +276,24 @@ class Query implements PromiseLike<any> {
               return err('Cannot approve: a document has expired');
           }
           if (patch.status && patch.status !== 'approved') patch.is_online = false;
+          if ('min_fare' in patch && patch.min_fare != null && !(patch.min_fare > 0 && patch.min_fare <= 2000))
+            return err('Your minimum fare must be between N$1 and N$2000');
+        } else if (t === 'pricing_config') {
+          if (!isAdmin) return err('Only an admin can change prices');
+          const problems = validatePricingConfig(patch);
+          if (problems.length) return err(problems[0]);
+          delete patch.id;
+          Object.assign(patch, { version: r.version + 1, updated_at: new Date().toISOString(), updated_by: me });
+          Object.assign(r, patch);
+          db.pricing_config_history.push({ id: db.pricing_config_history.length + 1, version: r.version, settings: { ...r }, changed_by: me, changed_at: r.updated_at });
+          emit(t, 'UPDATE', r);
+          continue;
         } else if (t === 'rides') {
           return err('Rides change only through ride actions');
-        } else if (t === 'incidents' && !isAdmin) continue;
+        } else if (t !== 'incidents' && t !== 'push_tokens') {
+          return err('Not allowed');
+        }
+        if (t === 'incidents' && !isAdmin) continue;
         Object.assign(r, patch);
         emit(t, 'UPDATE', r);
       }
@@ -244,13 +317,15 @@ function rideUpdate(r: Ride, patch: Partial<Ride>) {
 
 const busy = (driverId: string | null) => db.rides.some((x) => x.driver_id === driverId && ['accepted', 'arrived', 'in_progress'].includes(x.status));
 
-function offerUpsert(rideId: string, driverId: string, amount: number) {
+function offerUpsert(rideId: string, driverId: string, amount: number, status: RideOffer['status'] = 'pending') {
   let o = db.ride_offers.find((x) => x.ride_id === rideId && x.driver_id === driverId);
+  const r = db.rides.find((x) => x.id === rideId)!;
+  const counter = status === 'pending' && amount !== r.offered_fare ? 1 : 0;
   if (o) {
-    Object.assign(o, { amount, status: 'pending' });
+    Object.assign(o, { amount, status, counter_count: (o.counter_count ?? 0) + counter });
     emit('ride_offers', 'UPDATE', o);
   } else {
-    o = { id: uid(), ride_id: rideId, driver_id: driverId, amount, status: 'pending', created_at: new Date().toISOString() };
+    o = { id: uid(), ride_id: rideId, driver_id: driverId, amount, status, counter_count: counter, created_at: new Date().toISOString() };
     db.ride_offers.push(o);
     emit('ride_offers', 'INSERT', o);
   }
@@ -267,21 +342,86 @@ function choose(o: RideOffer) {
     x.status = 'withdrawn';
     emit('ride_offers', 'UPDATE', x);
   }
-  return rideUpdate(r, { driver_id: o.driver_id, fare: o.amount, status: 'accepted' });
+  const c = cfg();
+  const res = rideUpdate(r, { driver_id: o.driver_id, fare: o.amount, status: 'accepted', commission_pct: c.commission_pct, driver_earnings: driverEarnings(c, o.amount) });
+  logEvent(r.id, 'rider', 'rider_accepted', o.amount, { offer_id: o.id, driver_id: o.driver_id }, r.rider_id);
+  logEvent(r.id, 'system', 'fare_agreed', o.amount, { commission_pct: c.commission_pct, driver_earnings: r.driver_earnings }, null);
+  return res;
 }
 
+// Driver's side of an offer, checked with the shared negotiation rules (same as make_offer in SQL).
+function driverOffer(r: Ride, driverId: string, amount: number) {
+  const d = db.drivers.find((x) => x.id === driverId);
+  const q = prices(r);
+  const existing = db.ride_offers.find((x) => x.ride_id === r.id && x.driver_id === driverId);
+  if (amount === r.offered_fare) {
+    const c = canDriverAccept(q, r.offered_fare, d?.min_fare);
+    if (!c.ok) return err(c.message);
+  } else {
+    const c = validateCounter(q, r.offered_fare, amount, d?.min_fare, existing?.counter_count ?? 0, cfg().max_counters_per_driver);
+    if (!c.ok) return err(c.message);
+  }
+  const o = offerUpsert(r.id, driverId, amount);
+  logEvent(r.id, 'driver', amount === r.offered_fare ? 'driver_accepted' : 'driver_countered', amount, { offer_id: o.id, rider_offer: r.offered_fare }, driverId);
+  return { data: { ...o }, error: null };
+}
+const prices = (r: Ride) => ({
+  recommended: Number(r.recommended_fare ?? r.offered_fare),
+  minimum: Number(r.minimum_fare ?? 1),
+  max_offer: Number(r.max_offer ?? 5000),
+  max_counter: Number(r.max_counter ?? 5000),
+});
+
 function rpc(name: string, args: Row) {
-  if (name === 'withdraw_offer' || name === 'choose_offer') {
+  if (name === 'quote_trip') {
+    const { pickup_lat, pickup_lng, dropoff_lat, dropoff_lng } = args;
+    if (![pickup_lat, pickup_lng, dropoff_lat, dropoff_lng].every(Number.isFinite)) return err('Choose a pickup and a drop-off');
+    const c = cfg();
+    const q = quoteTrip(c, { lat: pickup_lat, lng: pickup_lng }, { lat: dropoff_lat, lng: dropoff_lng }, market());
+    if (q.distance_km < 0.2) return err('Pickup and drop-off are too close together');
+    if (q.distance_km > 300) return err('This trip is too long for the service area');
+    const row = {
+      id: uid(), rider_id: me, pickup_lat, pickup_lng, dropoff_lat, dropoff_lng, distance_km: q.distance_km, duration_min: q.duration_min,
+      multiplier: q.multiplier, adjustments: q.adjustments, recommended: q.recommended, minimum: q.minimum, max_offer: q.max_offer,
+      max_counter: q.max_counter, config_version: c.version, created_at: new Date().toISOString(),
+      expires_at: new Date(Date.now() + c.quote_valid_minutes * 60000).toISOString(),
+    };
+    db.fare_quotes.push(row);
+    return { data: { ...row }, error: null };
+  }
+  if (name === 'respond_fare_change') {
+    const f = db.fare_change_requests.find((x) => x.id === args.request && x.status === 'pending');
+    if (!f) return err('Request not found');
+    const r = db.rides.find((x) => x.id === f.ride_id)!;
+    const role = r.rider_id === me ? 'rider' : r.driver_id === me ? 'driver' : null;
+    if (!role || f.proposed_by === me) return err('Only the other person on this ride can answer');
+    const previous = r.fare;
+    Object.assign(f, { status: args.accept ? 'accepted' : 'rejected', responded_at: new Date().toISOString() });
+    emit('fare_change_requests', 'UPDATE', f);
+    if (args.accept) rideUpdate(r, { fare: f.amount, driver_earnings: driverEarnings({ commission_pct: r.commission_pct ?? cfg().commission_pct }, f.amount) });
+    logEvent(r.id, role, args.accept ? 'fare_change_accepted' : 'fare_change_rejected', f.amount, { request_id: f.id, previous });
+    return { data: { ...f }, error: null };
+  }
+  if (name === 'withdraw_offer' || name === 'choose_offer' || name === 'decline_offer') {
     const o = db.ride_offers.find((x) => x.id === args.offer && x.status === 'pending');
-    if (!o) return err('This offer is no longer available');
+    if (!o) return err(name === 'choose_offer' ? 'This offer is no longer available' : 'Offer not found');
     if (name === 'withdraw_offer') {
       if (o.driver_id !== me) return err('Offer not found');
       o.status = 'withdrawn';
       emit('ride_offers', 'UPDATE', o);
+      logEvent(o.ride_id, 'driver', 'driver_withdrew', o.amount);
       return { data: { ...o }, error: null };
     }
     const r = db.rides.find((x) => x.id === o.ride_id && x.rider_id === me && x.status === 'requested');
-    if (!r) return err('Ride not found or no longer open');
+    if (!r) return err(name === 'choose_offer' ? 'Ride not found or no longer open' : 'Offer not found');
+    if (name === 'decline_offer') {
+      o.status = 'declined';
+      emit('ride_offers', 'UPDATE', o);
+      logEvent(r.id, 'rider', 'rider_declined', o.amount, { offer_id: o.id, driver_id: o.driver_id });
+      demoDriverAfterDecline(r, o);
+      return { data: { ...o }, error: null };
+    }
+    if (o.amount < (r.minimum_fare ?? 0)) return err('This offer is below the minimum fare');
     if (busy(o.driver_id)) return err('That driver is no longer available. Please pick another offer.');
     const res = choose(o);
     if (profileOf(me)?.role === 'rider') driveToPickup(r.id);
@@ -293,24 +433,70 @@ function rpc(name: string, args: Row) {
     if (!eligible(me)) return err('Your account is not approved or a document has expired');
     if (busy(me)) return err('Finish your current ride first');
     if (r.status !== 'requested') return err('This ride was already taken or cancelled');
-    const amount = Number(args.amount);
-    if (!(amount > 0 && amount <= 5000)) return err('Enter a fare between N$1 and N$5000');
-    const o = offerUpsert(r.id, me!, amount);
-    // In the preview, the sample rider answers: she takes an offer at or below her price, or up to N$20 more.
-    if (r.rider_id !== me && amount <= r.offered_fare + 20) setTimeout(() => o.status === 'pending' && r.status === 'requested' && choose(o), 3000);
+    const res = driverOffer(r, me!, Number(args.amount));
+    if (res.error) return res;
+    const o = db.ride_offers.find((x) => x.id === res.data!.id)!;
+    // In the preview, the sample rider answers: she takes an offer up to N$20 above her price, otherwise declines.
+    if (r.rider_id !== me)
+      setTimeout(() => {
+        if (o.status !== 'pending' || r.status !== 'requested') return;
+        const who = me;
+        me = r.rider_id;
+        acting = true;
+        if (o.amount <= r.offered_fare + 20) choose(o);
+        else rpc('decline_offer', { offer: o.id });
+        acting = false;
+        me = who;
+      }, 3000);
+    return res;
+  }
+  if (name === 'pass_ride') {
+    if (r.status !== 'requested') return err('This ride is no longer open');
+    if (!eligible(me)) return err('Not allowed');
+    const o = offerUpsert(r.id, me!, r.offered_fare, 'rejected');
+    logEvent(r.id, 'driver', 'driver_passed', r.offered_fare);
     return { data: { ...o }, error: null };
   }
   if (name === 'change_offer') {
-    const amount = Number(args.amount);
-    if (!(amount > 0 && amount <= 5000)) return err('Enter a fare between N$1 and N$5000');
     if (r.rider_id !== me || r.status !== 'requested') return err('You can change the fare only while looking for a driver');
-    if (amount < minimumOffer(r.fare_estimate))
-      return err(`The lowest offer for this trip is N$${minimumOffer(r.fare_estimate)} (70% of the suggested N$${r.fare_estimate})`);
-    const res = rideUpdate(r, { offered_fare: amount });
-    // Demo drivers who countered above the new price come down to it.
+    const amount = Number(args.amount);
+    const check = validatePassengerOffer(prices(r), amount, r.offer_changes ?? 0, cfg().max_offer_changes);
+    if (!check.ok) return err(check.message);
+    const res = rideUpdate(r, { offered_fare: amount, offer_changes: (r.offer_changes ?? 0) + 1 });
+    logEvent(r.id, 'rider', 'offer_changed', amount);
+    // Demo drivers who countered above the new price come down towards it (never below their minimum).
     for (const o of db.ride_offers.filter((x) => x.ride_id === r.id && x.status === 'pending' && x.amount > amount))
-      setTimeout(() => r.status === 'requested' && offerUpsert(r.id, o.driver_id, Math.max(amount, o.amount - 10)), 2000);
+      setTimeout(() => {
+        if (r.status !== 'requested') return;
+        const next = Math.max(amount, o.amount - 10);
+        driverOffer(r, o.driver_id, next);
+      }, 2000);
     return res;
+  }
+  if (name === 'propose_fare_change') {
+    if (!['accepted', 'arrived', 'in_progress'].includes(r.status)) return err('You can propose a new fare only during an active ride');
+    const role = r.rider_id === me ? 'rider' : r.driver_id === me ? 'driver' : null;
+    if (!role) return err('Not your ride');
+    const amount = Number(args.amount);
+    if (!(amount >= (r.minimum_fare ?? 1))) return err(`The fare cannot be below N$${r.minimum_fare}.`);
+    if (amount === r.fare) return err('That is already the agreed fare');
+    const reason = String(args.reason ?? '').trim();
+    if (reason.length < 3) return err('Give a short reason');
+    if (db.fare_change_requests.some((f) => f.ride_id === r.id && f.status === 'pending')) return err('There is already a fare change waiting for an answer');
+    const f: FareChangeRequest = { id: uid(), ride_id: r.id, proposed_by: me!, amount, reason, status: 'pending', created_at: new Date().toISOString(), responded_at: null };
+    db.fare_change_requests.push(f);
+    emit('fare_change_requests', 'INSERT', f);
+    logEvent(r.id, role, 'fare_change_proposed', amount, { request_id: f.id, from: r.fare, reason });
+    // The sample person on the other side agrees to small changes after a moment.
+    const other = role === 'rider' ? r.driver_id : r.rider_id;
+    if (other && other !== IDS.anna && other !== IDS.maria)
+      setTimeout(() => {
+        const who = me;
+        me = other;
+        rpc('respond_fare_change', { request: f.id, accept: Math.abs(amount - (r.fare ?? 0)) <= 20 });
+        me = who;
+      }, 3000);
+    return { data: { ...f }, error: null };
   }
   if (name === 'rate_ride') {
     if (r.status !== 'completed') return err('You can rate only a completed trip');
@@ -347,19 +533,44 @@ function rpc(name: string, args: Row) {
     const who = r.rider_id === me ? 'rider' : r.driver_id === me ? 'driver' : profileOf(me)?.role === 'admin' ? 'admin' : null;
     if (!who) return err('Not allowed');
     if (who === 'driver' && r.status === 'in_progress') return err('Ride already started; contact admin');
-    return rideUpdate(r, { status: 'cancelled', cancelled_by: who, cancel_reason: args.reason });
+    const res = rideUpdate(r, { status: 'cancelled', cancelled_by: who, cancel_reason: args.reason });
+    logEvent(r.id, who, 'cancelled', null, { reason: args.reason });
+    return res;
   }
   return err(`Unknown action ${name}`);
 }
 
-// So a rider trying the preview alone sees the negotiation: two sample drivers respond,
-// one at her price and one with a counter-offer.
+// So a rider trying the preview alone sees the negotiation: two sample drivers respond under the
+// same rules as real drivers. Maria takes the rider's price if it is fair, otherwise counters with
+// the recommended fare. Hilma always counters a little higher. Neither goes below her minimum.
 function demoOffers(rideId: string) {
   const r = db.rides.find((x) => x.id === rideId);
   if (!r || r.status !== 'requested' || profileOf(me)?.role !== 'rider') return;
-  if (!busy(IDS.maria)) offerUpsert(r.id, IDS.maria, r.offered_fare);
+  const q = prices(r);
+  if (!busy(IDS.maria)) {
+    const fair = r.offered_fare >= Math.max(driverFloor(q, mariaMin()), q.recommended * 0.85);
+    driverOffer(r, IDS.maria, fair ? r.offered_fare : Math.min(q.max_counter, q.recommended));
+  }
   setTimeout(() => {
-    if (r.status === 'requested' && !busy(IDS.hilma)) offerUpsert(r.id, IDS.hilma, r.offered_fare + 20);
+    if (r.status !== 'requested' || busy(IDS.hilma)) return;
+    driverOffer(r, IDS.hilma, hilmaCounter(r, 15));
+  }, 2500);
+}
+const mariaMin = () => db.drivers.find((d) => d.id === IDS.maria)?.min_fare;
+function hilmaCounter(r: Ride, extra: number) {
+  const q = prices(r);
+  let a = Math.min(q.max_counter, roundUp(Math.max(r.offered_fare + extra, driverFloor(q, null)), 5));
+  if (a === r.offered_fare) a = Math.min(q.max_counter, a + 5);
+  return a;
+}
+// A declined sample driver tries once more, closer to the rider's price.
+let acting = false; // true while a sample person acts for the preview
+function demoDriverAfterDecline(r: Ride, o: RideOffer) {
+  if (acting || ![IDS.maria, IDS.hilma].includes(o.driver_id) || (o.counter_count ?? 0) >= cfg().max_counters_per_driver) return;
+  setTimeout(() => {
+    if (r.status !== 'requested') return;
+    const next = Math.max(r.offered_fare, o.amount - 10);
+    driverOffer(r, o.driver_id, next);
   }, 2500);
 }
 

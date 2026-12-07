@@ -5,7 +5,10 @@ import { Button, Card, Check, Choice, colors, FareStepper, Field, Note, Row, s, 
 import { useAuth } from '../../lib/auth';
 import { LiveMap, type MapPin } from '../../components/LiveMap';
 import { PlacePicker } from '../../components/PlacePicker';
-import { estimateFare, minimumOffer, money } from '../../lib/fares';
+import { money } from '../../lib/fares';
+import { validatePassengerOffer } from '../../pricing/negotiation';
+import { useQuote } from '../../pricing/useQuote';
+import { FareBreakdown } from '../../components/FareBreakdown';
 import { nearestArea, type Place } from '../../lib/places';
 import { errorText, supabase } from '../../lib/supabase';
 import {
@@ -53,13 +56,14 @@ export default function RiderHome() {
     ...others,
   ];
 
-  const estimate = estimateFare(from, to);
-  // Start her offer at the suggested fare until she changes it herself.
-  const suggested = estimate?.fare;
-  const lowest = minimumOffer(suggested);
+  // Live price from the server's pricing engine (re-quoted when the trip or the price settings change).
+  const { quote, error: quoteError, loading: quoting, refresh } = useQuote(from, to);
+  const recommended = quote?.recommended;
+  // Start her offer at the recommended fare until she changes it herself.
   useEffect(() => {
-    if (!offerTouched) setOffer(suggested ? String(suggested) : '');
-  }, [suggested, offerTouched]);
+    if (!offerTouched) setOffer(recommended ? String(recommended) : '');
+  }, [recommended, offerTouched]);
+  const offerCheck = quote && offer ? validatePassengerOffer(quote, Number(offer)) : null;
 
   async function book() {
     setErr('');
@@ -69,10 +73,10 @@ export default function RiderHome() {
     if (passengers.some((p) => !p.name.trim())) return setErr('Give every passenger a name.');
     if (!passengers.some((p) => p.type === 'woman')) return setErr('At least one adult woman must be riding.');
     if (passengers.length > 4) return setErr('A car takes up to 4 passengers. Please make two bookings.');
+    if (!quote) return setErr(quoteError || 'Getting the price for this trip. Please wait a moment.');
     const offered = Number(offer);
-    if (!offered || offered < 1) return setErr('Enter the fare you offer in N$.');
-    if (offered > 5000) return setErr('That fare is too high. Please check the amount.');
-    if (offered < lowest) return setErr(`The lowest offer for this trip is ${money(lowest)} (70% of the suggested ${money(estimate?.fare)}).`);
+    const check = validatePassengerOffer(quote, offered);
+    if (!check.ok) return setErr(check.message);
     if (!agree) return setErr('Please tick the box about listed passengers.');
 
     setBusy(true);
@@ -89,7 +93,7 @@ export default function RiderHome() {
           dropoff_text: place(to, dropoff),
           dropoff_lat: to.lat,
           dropoff_lng: to.lng,
-          fare_estimate: estimate?.fare ?? null,
+          quote_id: quote.id,
           offered_fare: offered,
           payment_method: pay,
           passengers: passengers.map((p) => ({ name: p.name.trim(), type: p.type })),
@@ -103,7 +107,10 @@ export default function RiderHome() {
       setPickup(''); setDropoff(''); setFrom(null); setTo(null); setOfferTouched(false); setOthers([]); setNotes(''); setAgree(false); setLaterText('');
       router.push(`/rider/ride/${(data as Ride).id}`);
     } catch (e) {
-      setErr(errorText(e));
+      const msg = errorText(e);
+      // The server refuses stale prices; get a fresh one and let her try again.
+      if (/expired|changed|price for this trip first/i.test(msg)) refresh();
+      setErr(msg);
     } finally {
       setBusy(false);
     }
@@ -129,12 +136,28 @@ export default function RiderHome() {
         <PlacePicker label="Drop-off" value={to} onChange={setTo} pinColor={colors.accent} />
         <Field label="Drop-off directions (optional)" value={dropoff} onChangeText={setDropoff} placeholder="House number, entrance…" />
         {(from || to) && <LiveMap pins={tripPins(from, to)} height={220} />}
+        {quote ? <FareBreakdown quote={quote} /> : null}
+        {quoteError ? <Note tone="error">{quoteError}</Note> : null}
         <Text style={s.label}>Your offer</Text>
-        <FareStepper value={offer} min={lowest} onChange={(v) => { setOffer(v); setOfferTouched(true); }} />
+        <FareStepper
+          value={offer}
+          min={quote?.minimum ?? 0}
+          max={quote?.max_offer}
+          step={5}
+          onChange={(v) => { setOffer(v); setOfferTouched(true); }}
+        />
+        {offerCheck && !offerCheck.ok ? <Note tone="error">{offerCheck.message}</Note> : null}
+        {quote && offerTouched && Number(offer) !== quote.recommended ? (
+          <Pressable accessibilityRole="button" onPress={() => { setOffer(String(quote.recommended)); }}>
+            <Text style={[s.hint, { color: colors.accent, marginTop: -6, marginBottom: 8 }]}>Use the recommended fare ({money(quote.recommended)})</Text>
+          </Pressable>
+        ) : null}
         <Text style={[s.hint, { marginTop: -6, marginBottom: 12 }]}>
-          {estimate
-            ? `Suggested fare for about ${estimate.km} km: ${money(estimate.fare)}. You can offer from ${money(lowest)} up. Drivers accept or counter, and you choose.`
-            : 'Choose a pickup and drop-off to see a suggested fare. Drivers accept your offer or counter, and you choose.'}
+          {quote
+            ? `You can offer ${money(quote.minimum)} to ${money(quote.max_offer)}. ${Number(offer) < quote.recommended ? 'Offers below the recommended fare may get fewer drivers. ' : ''}Drivers accept your price or counter, and you choose.`
+            : quoting
+              ? 'Getting the price…'
+              : 'Choose a pickup and drop-off to see the recommended fare. Drivers accept your offer or counter, and you choose.'}
         </Text>
         <Text style={s.label}>When</Text>
         <Choice options={[{ value: 'now', label: 'Now' }, { value: 'later', label: 'Later' }]} value={when} onChange={setWhen} />

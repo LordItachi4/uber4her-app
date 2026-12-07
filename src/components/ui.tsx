@@ -53,7 +53,7 @@ export function Field({ label, hint, ...props }: TextInputProps & { label: strin
   return (
     <View style={{ marginBottom: 12 }}>
       <Text style={s.label}>{label}</Text>
-      <TextInput placeholderTextColor="#a39cab" style={s.input} {...props} />
+      <TextInput placeholderTextColor="#a39cab" style={s.input} accessibilityLabel={label} {...props} />
       {hint ? <Text style={s.hint}>{hint}</Text> : null}
     </View>
   );
@@ -164,15 +164,15 @@ export const s = StyleSheet.create({
 });
 
 // Fare input with quick -/+ N$10 buttons, used for offers and counter-offers.
-export function FareStepper({ value, onChange, step = 10, min = 0 }: { value: string; onChange: (v: string) => void; step?: number; min?: number }) {
+export function FareStepper({ value, onChange, step = 10, min = 0, max = Infinity }: { value: string; onChange: (v: string) => void; step?: number; min?: number; max?: number }) {
   const n = Number(value) || 0;
   const btn = (label: string, d: number) => (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={`${d > 0 ? 'Add' : 'Subtract'} N$${Math.abs(d)}`}
-      onPress={() => onChange(String(Math.max(min, n + d)))}
-      disabled={d < 0 && n <= min}
-      style={({ pressed }) => [s.stepBtn, (pressed || (d < 0 && n <= min)) && { opacity: 0.4 }]}
+      onPress={() => onChange(String(Math.min(max, Math.max(min, n + d))))}
+      disabled={(d < 0 && n <= min) || (d > 0 && n >= max)}
+      style={({ pressed }) => [s.stepBtn, (pressed || (d < 0 && n <= min) || (d > 0 && n >= max)) && { opacity: 0.4 }]}
     >
       <Text style={{ fontSize: 18, fontWeight: '600', color: colors.accent }}>{label}</Text>
     </Pressable>
