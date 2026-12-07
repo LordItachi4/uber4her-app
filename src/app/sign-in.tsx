@@ -3,7 +3,8 @@ import { useState } from 'react';
 import { Text } from 'react-native';
 import { Button, Card, Check, Choice, Field, Note, s, Screen } from '../components/ui';
 import { BRAND, CITY } from '../lib/config';
-import { errorText, supabase } from '../lib/supabase';
+import { DEMO_ACCOUNTS } from '../lib/demo';
+import { DEMO, errorText, supabase } from '../lib/supabase';
 
 export default function SignIn() {
   const [mode, setMode] = useState<'in' | 'up'>('in');
@@ -51,6 +52,24 @@ export default function SignIn() {
     <Screen>
       <Text style={s.h1}>{BRAND}</Text>
       <Text style={s.p}>Rides in {CITY} by women drivers, for women riders.</Text>
+      {DEMO && (
+        <Card title="Try the preview as">
+          {DEMO_ACCOUNTS.map((a) => (
+            <Button
+              key={a.email}
+              title={a.label}
+              kind="secondary"
+              onPress={async () => {
+                await supabase.auth.signInWithPassword({ email: a.email, password: 'demo' });
+                router.replace('/');
+              }}
+            />
+          ))}
+          <Text style={[s.hint, { marginTop: 10 }]}>
+            Tip: book a ride as Anna and a driver accepts it and drives to you. Sign out to switch roles; your bookings stay until you reload.
+          </Text>
+        </Card>
+      )}
       <Choice
         options={[{ value: 'in', label: 'Sign in' }, { value: 'up', label: 'Create account' }]}
         value={mode}

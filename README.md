@@ -9,6 +9,12 @@ One Expo (React Native) app for Android and iOS, with three roles:
 
 Everything runs on free tiers: Supabase (database, login, live updates) and OpenStreetMap (maps). No Google Maps key, no SMS provider.
 
+## Live preview (no setup)
+
+A browser version with sample data is published as a private link. Pick Rider, Driver or Admin and click through.
+Nothing is saved, GPS and calls are simulated, and the map is a simple drawing (phones get the real map).
+After a change, rebuild it with `node scripts/build-preview.mjs` and republish `dist-preview/index.html`.
+
 ## Rules the database enforces
 
 These are checked on the server (`supabase/schema.sql`), so a modified app cannot get around them.

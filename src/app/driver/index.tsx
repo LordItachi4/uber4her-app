@@ -1,9 +1,9 @@
-import * as Location from 'expo-location';
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, Linking, Switch, Text, View } from 'react-native';
+import { useCallback, useEffect, useState } from 'react';
+import { Switch, Text, View } from 'react-native';
 import { Button, Card, colors, Field, Note, Row, s, Screen } from '../../components/ui';
+import { openLink, showDialog } from '../../lib/dialog';
 import { useAuth } from '../../lib/auth';
-import { mapsLink } from '../../lib/location';
+import { mapsLink, watchPosition } from '../../lib/location';
 import { sos } from '../../lib/safety';
 import { errorText, supabase } from '../../lib/supabase';
 import { PASSENGER_LABEL, PAYMENT_LABEL, type Driver, type Profile, type Ride } from '../../lib/types';
@@ -138,7 +138,6 @@ function OnDuty({ driver, me, onEditDocs, signOut }: { driver: Driver; me: Profi
   const [rider, setRider] = useState<Profile | null>(null);
   const [fare, setFare] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
-  const watch = useRef<Location.LocationSubscription | null>(null);
 
   const load = useCallback(async () => {
     const { data } = await supabase
@@ -169,44 +168,36 @@ function OnDuty({ driver, me, onEditDocs, signOut }: { driver: Driver; me: Profi
 
   // Share live location while online (only while the app is open).
   useEffect(() => {
+    if (!driver.is_online) return;
+    let stop: (() => void) | null = null;
     let cancelled = false;
-    async function start() {
-      const { status } = await Location.requestForegroundPermissionsAsync();
-      if (status !== 'granted' || cancelled) return;
-      watch.current = await Location.watchPositionAsync(
-        { accuracy: Location.Accuracy.High, timeInterval: 10000, distanceInterval: 30 },
-        (pos) => {
-          supabase
-            .from('drivers')
-            .update({ lat: pos.coords.latitude, lng: pos.coords.longitude, location_at: new Date().toISOString() })
-            .eq('id', driver.id)
-            .then();
-        },
-      );
-    }
-    if (driver.is_online) start();
+    watchPosition(({ lat, lng }) => {
+      supabase.from('drivers').update({ lat, lng, location_at: new Date().toISOString() }).eq('id', driver.id).then();
+    }).then((fn) => {
+      if (cancelled) fn();
+      else stop = fn;
+    });
     return () => {
       cancelled = true;
-      watch.current?.remove();
-      watch.current = null;
+      stop?.();
     };
   }, [driver.is_online, driver.id]);
 
   async function setOnline(v: boolean) {
     const { error } = await supabase.from('drivers').update({ is_online: v }).eq('id', driver.id);
-    if (error) Alert.alert('Could not change status', errorText(error));
+    if (error) showDialog('Could not change status', errorText(error));
   }
 
   async function act(key: string, fn: () => PromiseLike<{ error: unknown }>) {
     setBusy(key);
     const { error } = await fn();
     setBusy(null);
-    if (error) Alert.alert('Something went wrong', errorText(error));
+    if (error) showDialog('Something went wrong', errorText(error));
     load();
   }
 
   function refuse() {
-    Alert.alert(
+    showDialog(
       'Refuse this ride?',
       'Use this if someone is trying to ride who is not on the booking, or you feel unsafe.',
       [
@@ -260,7 +251,7 @@ function OnDuty({ driver, me, onEditDocs, signOut }: { driver: Driver; me: Profi
 
           {current.status === 'accepted' && (
             <>
-              <Button title="Navigate to pickup" kind="secondary" onPress={() => Linking.openURL(mapsLink(current.pickup_lat, current.pickup_lng, current.pickup_text))} />
+              <Button title="Navigate to pickup" kind="secondary" onPress={() => openLink(mapsLink(current.pickup_lat, current.pickup_lng, current.pickup_text))} />
               <Button title="I have arrived" busy={busy === 'adv'} onPress={() => act('adv', () => supabase.rpc('advance_ride', { ride: current.id, new_status: 'arrived' }))} />
             </>
           )}
@@ -273,21 +264,21 @@ function OnDuty({ driver, me, onEditDocs, signOut }: { driver: Driver; me: Profi
           )}
           {current.status === 'in_progress' && (
             <>
-              <Button title="Navigate to drop-off" kind="secondary" onPress={() => Linking.openURL(mapsLink(null, null, current.dropoff_text))} />
+              <Button title="Navigate to drop-off" kind="secondary" onPress={() => openLink(mapsLink(null, null, current.dropoff_text))} />
               <Field label="Fare charged (N$)" value={fare} onChangeText={setFare} keyboardType="decimal-pad" />
               <Button
                 title="Complete trip"
                 busy={busy === 'adv'}
                 onPress={() => {
                   const f = Number(fare);
-                  if (!fare || Number.isNaN(f)) return Alert.alert('Enter the fare first');
+                  if (!fare || Number.isNaN(f)) return showDialog('Enter the fare first');
                   act('adv', () => supabase.rpc('advance_ride', { ride: current.id, new_status: 'completed', final_fare: f }));
                   setFare('');
                 }}
               />
             </>
           )}
-          {rider && <Button title="Call rider" kind="secondary" onPress={() => Linking.openURL(`tel:${rider.phone}`)} />}
+          {rider && <Button title="Call rider" kind="secondary" onPress={() => openLink(`tel:${rider.phone}`, `Call ${rider.phone}`)} />}
           {current.status !== 'in_progress' && <Button title="Refuse ride" kind="secondary" busy={busy === 'refuse'} onPress={refuse} />}
           <Button title="SOS – I need help" kind="danger" onPress={() => sos(current, me.id)} />
         </Card>

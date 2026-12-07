@@ -2,7 +2,10 @@ import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { colors } from '../components/ui';
+import { Text, View } from 'react-native';
 import { AuthProvider } from '../lib/auth';
+import { DialogHost } from '../lib/dialog';
+import { DEMO } from '../lib/supabase';
 import { BRAND } from '../lib/config';
 
 export default function RootLayout() {
@@ -10,6 +13,11 @@ export default function RootLayout() {
     <SafeAreaProvider>
       <AuthProvider>
         <StatusBar style="dark" />
+        {DEMO && (
+          <View style={{ backgroundColor: colors.accent, paddingVertical: 6, paddingHorizontal: 12 }}>
+            <Text style={{ color: '#fff', fontSize: 13, textAlign: 'center' }}>Preview with sample data. Nothing is saved.</Text>
+          </View>
+        )}
         <Stack
           screenOptions={{
             headerTintColor: colors.accent,
@@ -24,6 +32,7 @@ export default function RootLayout() {
           <Stack.Screen name="driver/index" options={{ title: 'Driver', headerBackVisible: false }} />
           <Stack.Screen name="admin/index" options={{ title: 'Admin', headerBackVisible: false }} />
         </Stack>
+        <DialogHost />
       </AuthProvider>
     </SafeAreaProvider>
   );

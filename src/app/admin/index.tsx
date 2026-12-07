@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Alert, Linking, Text } from 'react-native';
+import { Text } from 'react-native';
 import { Button, Card, Choice, colors, Field, Note, Row, s, Screen } from '../../components/ui';
+import { openLink, showDialog } from '../../lib/dialog';
 import { useAuth } from '../../lib/auth';
 import { errorText, supabase } from '../../lib/supabase';
 import { PASSENGER_LABEL, STATUS_LABEL, type Driver, type Profile, type Ride } from '../../lib/types';
@@ -45,7 +46,7 @@ export default function AdminHome() {
     const ch = supabase
       .channel('admin')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'incidents' }, (pl) => {
-        if (pl.eventType === 'INSERT' && (pl.new as Incident).kind === 'sos') Alert.alert('SOS received', 'Open Alerts now.');
+        if (pl.eventType === 'INSERT' && (pl.new as Incident).kind === 'sos') showDialog('SOS received', 'Open Alerts now.');
         load();
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'rides' }, () => load())
@@ -82,9 +83,9 @@ export default function AdminHome() {
                 </Text>
                 <Row label="From" value={who ? `${who.full_name} (${who.role})` : '…'} />
                 {i.description ? <Row label="Details" value={i.description} /> : null}
-                {who && <Button title={`Call ${who.full_name.split(' ')[0]}`} onPress={() => Linking.openURL(`tel:${who.phone}`)} />}
+                {who && <Button title={`Call ${who.full_name.split(' ')[0]}`} onPress={() => openLink(`tel:${who.phone}`, `Call ${who.phone}`)} />}
                 {i.lat != null && (
-                  <Button title="Open location" kind="secondary" onPress={() => Linking.openURL(`https://maps.google.com/?q=${i.lat},${i.lng}`)} />
+                  <Button title="Open location" kind="secondary" onPress={() => openLink(`https://maps.google.com/?q=${i.lat},${i.lng}`)} />
                 )}
                 <Button
                   title="Mark resolved"
@@ -130,7 +131,7 @@ export default function AdminHome() {
                 kind="secondary"
                 onPress={async () => {
                   const { error } = await supabase.rpc('cancel_ride', { ride: r.id, reason: 'Cancelled by admin' });
-                  if (error) Alert.alert('Error', errorText(error));
+                  if (error) showDialog('Error', errorText(error));
                   load();
                 }}
               />
@@ -156,7 +157,7 @@ function DriverCard({ driver: d, person, onChange }: { driver: Driver; person?: 
     setBusy(true);
     const { error } = await supabase.from('drivers').update({ status, admin_note: note.trim() || null }).eq('id', d.id);
     setBusy(false);
-    if (error) Alert.alert('Could not update', errorText(error));
+    if (error) showDialog('Could not update', errorText(error));
     onChange();
   }
 

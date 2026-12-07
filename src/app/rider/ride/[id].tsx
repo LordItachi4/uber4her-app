@@ -1,8 +1,9 @@
 import { useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
-import { Alert, Linking, Text } from 'react-native';
+import { Text } from 'react-native';
 import { LiveMap, type MapPin } from '../../../components/LiveMap';
 import { Button, Card, colors, Note, Row, s, Screen } from '../../../components/ui';
+import { openLink, showDialog } from '../../../lib/dialog';
 import { useAuth } from '../../../lib/auth';
 import { shareTrip, sos, tripText } from '../../../lib/safety';
 import { errorText, supabase } from '../../../lib/supabase';
@@ -81,7 +82,7 @@ export default function RideScreen() {
   const live = ride.status !== 'cancelled' && ride.status !== 'completed';
 
   function cancel() {
-    Alert.alert('Cancel this ride?', undefined, [
+    showDialog('Cancel this ride?', undefined, [
       { text: 'Keep ride', style: 'cancel' },
       {
         text: 'Cancel ride',
@@ -90,7 +91,7 @@ export default function RideScreen() {
           setBusy(true);
           const { error } = await supabase.rpc('cancel_ride', { ride: ride!.id, reason: 'Cancelled by rider' });
           setBusy(false);
-          if (error) Alert.alert('Could not cancel', errorText(error));
+          if (error) showDialog('Could not cancel', errorText(error));
         },
       },
     ]);
@@ -118,7 +119,7 @@ export default function RideScreen() {
           <Button
             title={`Call ${driverProfile.full_name.split(' ')[0]}`}
             kind="secondary"
-            onPress={() => Linking.openURL(`tel:${driverProfile.phone}`)}
+            onPress={() => openLink(`tel:${driverProfile.phone}`, `Call ${driverProfile.phone}`)}
           />
         </Card>
       )}
