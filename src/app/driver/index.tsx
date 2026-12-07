@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Switch, Text, View } from 'react-native';
 import { Button, Card, colors, FareStepper, Field, Note, Row, s, Screen } from '../../components/ui';
+import { RateBox, RatingBadge } from '../../components/Stars';
 import { money } from '../../lib/fares';
 import { openLink, showDialog } from '../../lib/dialog';
 import { useAuth } from '../../lib/auth';
 import { mapsLink, watchPosition } from '../../lib/location';
 import { sos } from '../../lib/safety';
 import { errorText, supabase } from '../../lib/supabase';
-import { PASSENGER_LABEL, PAYMENT_LABEL, type Driver, type Profile, type Ride, type RideOffer } from '../../lib/types';
+import { PASSENGER_LABEL, PAYMENT_LABEL, type Driver, type Profile, type Rating, type Ride, type RideOffer } from '../../lib/types';
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const DOC_FIELDS: { key: keyof Driver; label: string; date?: boolean }[] = [
@@ -138,6 +139,9 @@ function OnDuty({ driver, me, onEditDocs, signOut }: { driver: Driver; me: Profi
   const [current, setCurrent] = useState<Ride | null>(null);
   const [rider, setRider] = useState<Profile | null>(null);
   const [myOffers, setMyOffers] = useState<RideOffer[]>([]);
+  const [done, setDone] = useState<Ride[]>([]);
+  const [ratedRides, setRatedRides] = useState<Set<string>>(new Set());
+  const [people, setPeople] = useState<Record<string, Profile>>({});
   const [busy, setBusy] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -152,6 +156,18 @@ function OnDuty({ driver, me, onEditDocs, signOut }: { driver: Driver; me: Profi
     setOpen(rides.filter((r) => r.status === 'requested'));
     const { data: offers } = await supabase.from('ride_offers').select('*').eq('driver_id', me.id).eq('status', 'pending');
     setMyOffers((offers as RideOffer[]) ?? []);
+    const [{ data: completed }, { data: myRatings }] = await Promise.all([
+      supabase.from('rides').select('*').eq('driver_id', me.id).eq('status', 'completed').order('created_at', { ascending: false }).limit(100),
+      supabase.from('ratings').select('*').eq('rater_id', me.id),
+    ]);
+    const doneList = (completed as Ride[]) ?? [];
+    setDone(doneList);
+    setRatedRides(new Set(((myRatings as Rating[]) ?? []).map((x) => x.ride_id)));
+    const riderIds = [...new Set([...rides, ...doneList].map((r) => r.rider_id))];
+    if (riderIds.length) {
+      const { data: ps } = await supabase.from('profiles').select('*').in('id', riderIds);
+      setPeople(Object.fromEntries(((ps as Profile[]) ?? []).map((p) => [p.id, p])));
+    }
     if (mine) {
       const { data: p } = await supabase.from('profiles').select('*').eq('id', mine.rider_id).maybeSingle();
       setRider(p as Profile | null);
@@ -242,6 +258,7 @@ function OnDuty({ driver, me, onEditDocs, signOut }: { driver: Driver; me: Profi
       {current ? (
         <Card title={`Current ride · ${current.code}`} style={{ borderColor: colors.accent }}>
           <Row label="Rider" value={rider?.full_name ?? '…'} />
+          <Row label="Rider rating" value={<RatingBadge avg={rider?.rating_avg} count={rider?.rating_count} />} />
           <Row label="Pickup" value={current.pickup_text} />
           <Row label="Drop-off" value={current.dropoff_text} />
           <Row label="Payment" value={PAYMENT_LABEL[current.payment_method]} />
@@ -286,12 +303,21 @@ function OnDuty({ driver, me, onEditDocs, signOut }: { driver: Driver; me: Profi
           <Text style={[s.label, { fontSize: 16, marginTop: 6 }]}>Ride requests</Text>
           {open.length === 0 && <Text style={s.p}>No requests right now. New ones appear here automatically.</Text>}
           {open.map((r) => (
-            <RequestCard key={r.id} ride={r} myOffer={myOffers.find((o) => o.ride_id === r.id)} onDone={load} />
+            <RequestCard key={r.id} ride={r} rider={people[r.rider_id]} myOffer={myOffers.find((o) => o.ride_id === r.id)} onDone={load} />
           ))}
         </>
       ) : (
         <Text style={s.p}>Go online to see ride requests.</Text>
       )}
+
+      {done
+        .filter((r) => !r.paid || !ratedRides.has(r.id))
+        .slice(0, 5)
+        .map((r) => (
+          <FinishUp key={r.id} ride={r} rider={people[r.rider_id]} rated={ratedRides.has(r.id)} onDone={load} />
+        ))}
+
+      {done.length > 0 && <Earnings rides={done} />}
 
       <Button title="Update my documents" kind="secondary" onPress={onEditDocs} style={{ marginTop: 20 }} />
       <Button title="Sign out" kind="secondary" onPress={signOut} />
@@ -300,7 +326,7 @@ function OnDuty({ driver, me, onEditDocs, signOut }: { driver: Driver; me: Profi
 }
 
 // One open request: accept at the rider's price, or send a counter-offer.
-function RequestCard({ ride, myOffer, onDone }: { ride: Ride; myOffer?: RideOffer; onDone: () => void }) {
+function RequestCard({ ride, rider, myOffer, onDone }: { ride: Ride; rider?: Profile; myOffer?: RideOffer; onDone: () => void }) {
   const [counter, setCounter] = useState(String(Number(ride.offered_fare) + 10));
   const [showCounter, setShowCounter] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
@@ -333,6 +359,10 @@ function RequestCard({ ride, myOffer, onDone }: { ride: Ride; myOffer?: RideOffe
           <Text style={{ fontSize: 22, fontWeight: '700', color: colors.ink }}>{money(ride.offered_fare)}</Text>
           <Text style={[s.hint, { marginTop: 0 }]}>rider offers</Text>
         </View>
+      </View>
+      <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center', marginTop: 4 }}>
+        <Text style={{ color: colors.ink, fontSize: 13 }}>{rider?.full_name ?? 'Rider'}</Text>
+        <RatingBadge avg={rider?.rating_avg} count={rider?.rating_count} />
       </View>
       <Text style={s.hint}>
         {ride.passengers.length} passenger{ride.passengers.length > 1 ? 's' : ''}:{' '}
@@ -367,6 +397,75 @@ function RequestCard({ ride, myOffer, onDone }: { ride: Ride; myOffer?: RideOffe
           <Button title="Offer a different price" kind="secondary" onPress={() => setShowCounter(true)} />
         </>
       )}
+    </Card>
+  );
+}
+
+// After a trip: confirm the fare was paid and rate the rider.
+function FinishUp({ ride, rider, rated, onDone }: { ride: Ride; rider?: Profile; rated: boolean; onDone: () => void }) {
+  const [busy, setBusy] = useState(false);
+  return (
+    <Card title={`Finish up · ${ride.code}`}>
+      <Row label="Rider" value={rider?.full_name ?? '…'} />
+      <Row label="Trip" value={`${ride.pickup_area ?? ride.pickup_text} → ${ride.dropoff_area ?? ride.dropoff_text}`} />
+      <Row label="Fare" value={`${money(ride.fare)} · ${PAYMENT_LABEL[ride.payment_method]}`} />
+      {!ride.paid ? (
+        <Button
+          title={`I received ${money(ride.fare)}`}
+          busy={busy}
+          onPress={async () => {
+            setBusy(true);
+            const { error } = await supabase.rpc('confirm_payment', { ride: ride.id });
+            setBusy(false);
+            if (error) showDialog('Could not confirm', errorText(error));
+            onDone();
+          }}
+        />
+      ) : (
+        <Note tone="info">Payment confirmed.</Note>
+      )}
+      {!ride.paid && (
+        <Text style={s.hint}>Not paid? Tell support on WhatsApp and leave this open; the team will follow up.</Text>
+      )}
+      {!rated && (
+        <View style={{ marginTop: 12 }}>
+          <RateBox
+            title={`Rate ${rider?.full_name.split(' ')[0] ?? 'the rider'}`}
+            onSubmit={async (stars, comment) => {
+              const { error } = await supabase.rpc('rate_ride', { ride: ride.id, stars, comment });
+              if (error) showDialog('Could not send rating', errorText(error));
+              onDone();
+            }}
+          />
+        </View>
+      )}
+    </Card>
+  );
+}
+
+function Earnings({ rides }: { rides: Ride[] }) {
+  const startOfDay = new Date();
+  startOfDay.setHours(0, 0, 0, 0);
+  const weekAgo = Date.now() - 7 * 864e5;
+  const sum = (list: Ride[]) => list.reduce((t, r) => t + Number(r.fare ?? 0), 0);
+  const today = rides.filter((r) => new Date(r.created_at) >= startOfDay);
+  const week = rides.filter((r) => new Date(r.created_at).getTime() >= weekAgo);
+  const unpaid = rides.filter((r) => !r.paid);
+  return (
+    <Card title="Your earnings">
+      <View style={{ flexDirection: 'row', gap: 12 }}>
+        <View style={{ flex: 1 }}>
+          <Text style={s.hint}>Today</Text>
+          <Text style={{ fontSize: 22, fontWeight: '700', color: colors.ink }}>{money(sum(today))}</Text>
+          <Text style={[s.hint, { marginTop: 0 }]}>{today.length} trip{today.length === 1 ? '' : 's'}</Text>
+        </View>
+        <View style={{ flex: 1 }}>
+          <Text style={s.hint}>Last 7 days</Text>
+          <Text style={{ fontSize: 22, fontWeight: '700', color: colors.ink }}>{money(sum(week))}</Text>
+          <Text style={[s.hint, { marginTop: 0 }]}>{week.length} trip{week.length === 1 ? '' : 's'}</Text>
+        </View>
+      </View>
+      {unpaid.length > 0 && <Note>{unpaid.length} trip{unpaid.length === 1 ? '' : 's'} not marked paid ({money(sum(unpaid))}).</Note>}
     </Card>
   );
 }

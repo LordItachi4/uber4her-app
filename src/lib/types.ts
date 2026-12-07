@@ -4,7 +4,15 @@ export type Passenger = { name: string; type: PassengerType };
 export type RideStatus = 'requested' | 'accepted' | 'arrived' | 'in_progress' | 'completed' | 'cancelled';
 export type PaymentMethod = 'cash' | 'eft' | 'ewallet';
 
-export type Profile = { id: string; full_name: string; phone: string; role: Role; blocked: boolean };
+export type Profile = {
+  id: string;
+  full_name: string;
+  phone: string;
+  role: Role;
+  blocked: boolean;
+  rating_avg?: number | null;
+  rating_count?: number;
+};
 
 export type Driver = {
   id: string;
@@ -50,8 +58,12 @@ export type Ride = {
   fare_estimate: number | null;
   offered_fare: number;
   fare: number | null;
+  paid?: boolean;
+  paid_at?: string | null;
   created_at: string;
 };
+
+export type Rating = { id: string; ride_id: string; rater_id: string; ratee_id: string; stars: number; comment: string | null; created_at: string };
 
 export type RideOffer = {
   id: string;

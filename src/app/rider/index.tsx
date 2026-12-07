@@ -184,8 +184,11 @@ export default function RiderHome() {
       {rides.some((r) => !ACTIVE.includes(r.status)) && (
         <Card title="Past rides" style={{ marginTop: 20 }}>
           {rides.filter((r) => !ACTIVE.includes(r.status)).map((r) => (
-            <Row key={r.id} label={`${new Date(r.created_at).toLocaleDateString()} · ${r.dropoff_text}`} value={STATUS_LABEL[r.status]} />
+            <Pressable key={r.id} onPress={() => router.push(`/rider/ride/${r.id}`)} accessibilityRole="button">
+              <Row label={`${new Date(r.created_at).toLocaleDateString()} · ${r.dropoff_text}`} value={`${STATUS_LABEL[r.status]} ›`} />
+            </Pressable>
           ))}
+          <Text style={s.hint}>Tap a trip to see details or rate your driver.</Text>
         </Card>
       )}
       <Button title="Sign out" kind="secondary" onPress={signOut} style={{ marginTop: 20 }} />

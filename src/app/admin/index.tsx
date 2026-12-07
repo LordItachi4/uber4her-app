@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Text } from 'react-native';
+import { Text, View } from 'react-native';
 import { Button, Card, Choice, colors, Field, Note, Row, s, Screen } from '../../components/ui';
 import { openLink, showDialog } from '../../lib/dialog';
 import { useAuth } from '../../lib/auth';
 import { errorText, supabase } from '../../lib/supabase';
+import { RatingBadge } from '../../components/Stars';
 import { PASSENGER_LABEL, STATUS_LABEL, type Driver, type Profile, type Ride } from '../../lib/types';
 
 type Incident = {
@@ -74,6 +75,7 @@ export default function AdminHome() {
       {tab === 'alerts' && (
         <>
           {incidents.length === 0 && <Text style={s.p}>No open alerts.</Text>}
+          <WatchList people={Object.values(people)} rides={rides} onChange={load} />
           {incidents.map((i) => {
             const who = people[i.reporter_id];
             return (
@@ -124,6 +126,7 @@ export default function AdminHome() {
             <Row label="Trip" value={`${r.pickup_text} → ${r.dropoff_text}`} />
             <Row label="Passengers" value={r.passengers.map((p) => `${p.name} (${PASSENGER_LABEL[p.type]})`).join(', ')} />
             <Row label="Fare" value={r.fare != null ? `N$${r.fare} agreed` : `N$${r.offered_fare} offered`} />
+            {r.status === 'completed' && <Row label="Payment" value={r.paid ? 'Paid' : 'Not confirmed'} />}
             {r.cancel_reason ? <Row label="Cancelled" value={`${r.cancelled_by}: ${r.cancel_reason}`} /> : null}
             {['requested', 'accepted', 'arrived', 'in_progress'].includes(r.status) && (
               <Button
@@ -168,6 +171,7 @@ function DriverCard({ driver: d, person, onChange }: { driver: Driver; person?: 
         {d.is_online ? ' · online' : ''}
       </Text>
       {person && <Row label="Phone" value={person.phone} />}
+      {person && <Row label="Rating" value={<RatingBadge avg={person.rating_avg} count={person.rating_count} />} />}
       <Row label="Car" value={`${d.car_colour} ${d.car_make}, ${d.plate}`} />
       <Row label="Permit no." value={d.permit_number} />
       {dateRow('Permit expiry', d.permit_expiry)}
@@ -183,5 +187,43 @@ function DriverCard({ driver: d, person, onChange }: { driver: Driver; person?: 
       {d.status !== 'suspended' && <Button title="Suspend" kind="secondary" busy={busy} onPress={() => setStatus('suspended')} />}
       {d.status === 'suspended' && <Button title="Move back to review" kind="secondary" busy={busy} onPress={() => setStatus('pending')} />}
     </Card>
+  );
+}
+
+// People with low ratings and trips whose payment was never confirmed.
+function WatchList({ people, rides, onChange }: { people: Profile[]; rides: Ride[]; onChange: () => void }) {
+  const low = people.filter((p) => (p.rating_count ?? 0) >= 3 && Number(p.rating_avg) < 3.5);
+  const unpaid = rides.filter((r) => r.status === 'completed' && !r.paid);
+  const name = (id: string | null) => people.find((p) => p.id === id)?.full_name ?? '…';
+  if (!low.length && !unpaid.length) return null;
+  return (
+    <>
+      {low.length > 0 && (
+        <Card title="Low ratings (below 3.5)">
+          {low.map((p) => (
+            <Row key={p.id} label={`${p.full_name} (${p.role})`} value={<RatingBadge avg={p.rating_avg} count={p.rating_count} />} />
+          ))}
+          <Text style={s.hint}>Call them to talk it through. You can pause a driver under Drivers.</Text>
+        </Card>
+      )}
+      {unpaid.length > 0 && (
+        <Card title="Payment not confirmed">
+          {unpaid.map((r) => (
+            <View key={r.id} style={{ borderTopWidth: 1, borderColor: colors.line, paddingTop: 8, marginTop: 8 }}>
+              <Row label={`${r.code} · ${name(r.rider_id)} with ${name(r.driver_id)}`} value={`N$${r.fare}`} />
+              <Button
+                title="Mark paid"
+                kind="secondary"
+                onPress={async () => {
+                  const { error } = await supabase.rpc('admin_mark_paid', { ride: r.id });
+                  if (error) showDialog('Error', errorText(error));
+                  onChange();
+                }}
+              />
+            </View>
+          ))}
+        </Card>
+      )}
+    </>
   );
 }

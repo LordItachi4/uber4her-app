@@ -1,0 +1,43 @@
+# Builds an installable Android app (.apk) on Expo's free build service whenever main changes.
+# Needs the repo secret EXPO_TOKEN (expo.dev > Account settings > Access tokens).
+# The finished app appears on expo.dev under the project's Builds, with an install link and QR code.
+name: Android app build
+
+on:
+  push:
+    branches: [main]
+    paths: ['src/**', 'app.json', 'app.config.js', 'eas.json', 'package.json', 'assets/**']
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check for Expo token
+        id: token
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+        run: |
+          if [ -z "$EXPO_TOKEN" ]; then
+            echo "EXPO_TOKEN secret not set yet; skipping build."
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v4
+        if: steps.token.outputs.ok == 'true'
+      - uses: actions/setup-node@v4
+        if: steps.token.outputs.ok == 'true'
+        with:
+          node-version: 22
+          cache: npm
+      - uses: expo/expo-github-action@v8
+        if: steps.token.outputs.ok == 'true'
+        with:
+          eas-version: latest
+          token: ${{ secrets.EXPO_TOKEN }}
+      - run: npm ci
+        if: steps.token.outputs.ok == 'true'
+      - name: Start Android build on Expo
+        if: steps.token.outputs.ok == 'true'
+        run: eas build --platform android --profile preview --non-interactive --no-wait

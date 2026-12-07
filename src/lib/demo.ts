@@ -2,10 +2,10 @@
 // (EXPO_PUBLIC_DEMO=1). It mirrors the main rules in supabase/schema.sql so the
 // preview behaves like the real app, but nothing is saved and nothing leaves the browser.
 import { MAP_CENTER } from './config';
-import type { Driver, Passenger, Profile, Ride, RideOffer } from './types';
+import type { Driver, Passenger, Profile, Rating, Ride, RideOffer } from './types';
 
 type Row = Record<string, any>;
-type Tables = { profiles: Profile[]; drivers: Driver[]; rides: Ride[]; ride_offers: RideOffer[]; incidents: Row[]; push_tokens: Row[] };
+type Tables = { profiles: Profile[]; drivers: Driver[]; rides: Ride[]; ride_offers: RideOffer[]; ratings: Rating[]; incidents: Row[]; push_tokens: Row[] };
 type Listener = { table: string; event: string; col?: string; val?: string; cb: (p: { eventType: string; new: Row }) => void };
 
 const IDS = { anna: 'u-anna', maria: 'u-maria', hilma: 'u-hilma', selma: 'u-selma', admin: 'u-admin', ndapewa: 'u-ndapewa' };
@@ -30,10 +30,10 @@ const emails: Record<string, string> = {
 
 const db: Tables = {
   profiles: [
-    { id: IDS.anna, full_name: 'Anna Shikongo', phone: '+264 81 000 0001', role: 'rider', blocked: false },
-    { id: IDS.ndapewa, full_name: 'Ndapewa Haufiku', phone: '+264 81 000 0005', role: 'rider', blocked: false },
-    { id: IDS.maria, full_name: 'Maria Nghipandulwa', phone: '+264 81 000 0002', role: 'driver', blocked: false },
-    { id: IDS.hilma, full_name: 'Hilma Nambahu', phone: '+264 81 000 0006', role: 'driver', blocked: false },
+    { id: IDS.anna, full_name: 'Anna Shikongo', phone: '+264 81 000 0001', role: 'rider', blocked: false, rating_avg: 4.8, rating_count: 9 },
+    { id: IDS.ndapewa, full_name: 'Ndapewa Haufiku', phone: '+264 81 000 0005', role: 'rider', blocked: false, rating_avg: 5, rating_count: 3 },
+    { id: IDS.maria, full_name: 'Maria Nghipandulwa', phone: '+264 81 000 0002', role: 'driver', blocked: false, rating_avg: 4.9, rating_count: 37 },
+    { id: IDS.hilma, full_name: 'Hilma Nambahu', phone: '+264 81 000 0006', role: 'driver', blocked: false, rating_avg: 4.6, rating_count: 12 },
     { id: IDS.selma, full_name: 'Selma Iipumbu', phone: '+264 81 000 0003', role: 'driver', blocked: false },
     { id: IDS.admin, full_name: 'Admin', phone: '+264 81 000 0004', role: 'admin', blocked: false },
   ],
@@ -61,7 +61,7 @@ const db: Tables = {
     {
       id: 'r-past', code: 'K7Q2ZD', rider_id: IDS.anna, driver_id: IDS.maria, pickup_area: 'Maerua Mall', pickup_text: 'Maerua Mall',
       pickup_lat: -22.59, pickup_lng: 17.09, dropoff_area: 'Klein Windhoek', dropoff_text: 'Klein Windhoek', dropoff_lat: -22.565, dropoff_lng: 17.1,
-      fare_estimate: 70, offered_fare: 70, scheduled_at: null, payment_method: 'cash',
+      fare_estimate: 70, offered_fare: 70, paid: true, scheduled_at: null, payment_method: 'cash',
       passengers: [{ name: 'Anna Shikongo', type: 'woman' }], trusted_contact_name: null, trusted_contact_phone: null,
       notes: null, status: 'completed', cancelled_by: null, cancel_reason: null, fare: 70, created_at: ago(60 * 26),
     },
@@ -76,6 +76,10 @@ const db: Tables = {
     },
   ],
   ride_offers: [],
+  ratings: [
+    { id: 'rt-1', ride_id: 'r-past', rater_id: IDS.maria, ratee_id: IDS.anna, stars: 5, comment: null, created_at: ago(60 * 25) },
+    { id: 'rt-2', ride_id: 'r-past', rater_id: IDS.anna, ratee_id: IDS.maria, stars: 5, comment: 'On time and friendly', created_at: ago(60 * 25) },
+  ],
   incidents: [],
   push_tokens: [],
 };
@@ -118,6 +122,7 @@ function visible(table: keyof Tables): Row[] {
     return db.rides.filter((r) => r.rider_id === me || r.driver_id === me || (r.status === 'requested' && eligible(me)));
   const offeredToMe = (driverId: string) =>
     db.ride_offers.some((o) => o.driver_id === driverId && db.rides.some((r) => r.id === o.ride_id && r.rider_id === me && r.status === 'requested'));
+  if (table === 'ratings') return db.ratings.filter((x) => x.rater_id === me || x.ratee_id === me);
   if (table === 'ride_offers')
     return db.ride_offers.filter((o) => o.driver_id === me || db.rides.some((r) => r.id === o.ride_id && r.rider_id === me));
   if (table === 'drivers')
@@ -174,7 +179,7 @@ class Query implements PromiseLike<any> {
         } else if (t === 'drivers') {
           if (r.id !== me) return err('Not allowed');
           Object.assign(r, { status: 'pending', is_online: false, admin_note: null, lat: null, lng: null, location_at: null });
-        } else if (t === 'ride_offers') {
+        } else if (t === 'ride_offers' || t === 'ratings') {
           return err('new row violates row-level security policy for table "ride_offers"');
         } else if (t === 'push_tokens') {
           r.user_id = me;
@@ -296,11 +301,35 @@ function rpc(name: string, args: Row) {
       setTimeout(() => r.status === 'requested' && offerUpsert(r.id, o.driver_id, Math.max(amount, o.amount - 10)), 2000);
     return res;
   }
+  if (name === 'rate_ride') {
+    if (r.status !== 'completed') return err('You can rate only a completed trip');
+    const other = r.rider_id === me ? r.driver_id : r.driver_id === me ? r.rider_id : null;
+    if (!other) return err('Not your trip');
+    const stars = Number(args.stars);
+    if (!(stars >= 1 && stars <= 5)) return err('Choose 1 to 5 stars');
+    if (db.ratings.some((x) => x.ride_id === r.id && x.rater_id === me)) return err('You already rated this trip');
+    const row: Rating = { id: uid(), ride_id: r.id, rater_id: me!, ratee_id: other, stars, comment: args.comment?.trim() || null, created_at: new Date().toISOString() };
+    db.ratings.push(row);
+    const p = profileOf(other);
+    if (p) {
+      const n = (p.rating_count ?? 0) + 1;
+      p.rating_avg = Math.round((((p.rating_avg ?? 0) * (n - 1) + stars) / n) * 100) / 100;
+      p.rating_count = n;
+    }
+    emit('ratings', 'INSERT', row);
+    return { data: { ...row }, error: null };
+  }
+  if (name === 'confirm_payment' || name === 'admin_mark_paid') {
+    if (name === 'confirm_payment' && r.driver_id !== me) return err('Trip not found, not finished, or already marked paid');
+    if (name === 'admin_mark_paid' && profileOf(me)?.role !== 'admin') return err('Admins only');
+    if (r.status !== 'completed' || r.paid) return err('Trip not found, not finished, or already marked paid');
+    return rideUpdate(r, { paid: true, paid_at: new Date().toISOString() });
+  }
   if (name === 'advance_ride') {
     if (r.driver_id !== me) return err('Not your ride');
     const ok = (r.status === 'accepted' && args.new_status === 'arrived') || (r.status === 'arrived' && args.new_status === 'in_progress') || (r.status === 'in_progress' && args.new_status === 'completed');
     if (!ok) return err(`Cannot go from ${r.status} to ${args.new_status}`);
-    return rideUpdate(r, { status: args.new_status, fare: r.fare ?? args.final_fare ?? null });
+    return rideUpdate(r, { status: args.new_status, fare: r.fare ?? args.final_fare ?? null, ...(args.new_status === 'completed' ? { paid: false } : {}) });
   }
   if (name === 'cancel_ride') {
     if (['completed', 'cancelled'].includes(r.status)) return err('Ride already finished');

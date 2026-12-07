@@ -3,12 +3,14 @@ import { useCallback, useEffect, useState } from 'react';
 import { Text, View } from 'react-native';
 import { LiveMap, type MapPin } from '../../../components/LiveMap';
 import { Button, Card, colors, FareStepper, Note, Row, s, Screen } from '../../../components/ui';
+import { RateBox, RatingBadge } from '../../../components/Stars';
+import { ADMIN_WHATSAPP } from '../../../lib/config';
 import { money } from '../../../lib/fares';
 import { openLink, showDialog } from '../../../lib/dialog';
 import { useAuth } from '../../../lib/auth';
 import { shareTrip, sos, tripText } from '../../../lib/safety';
 import { errorText, supabase } from '../../../lib/supabase';
-import { PASSENGER_LABEL, PAYMENT_LABEL, STATUS_LABEL, type Driver, type Profile, type Ride, type RideOffer } from '../../../lib/types';
+import { PASSENGER_LABEL, PAYMENT_LABEL, STATUS_LABEL, type Driver, type Profile, type Rating, type Ride, type RideOffer } from '../../../lib/types';
 
 type OfferView = RideOffer & { driver?: Driver; person?: Profile };
 
@@ -22,6 +24,19 @@ export default function RideScreen() {
   const [offers, setOffers] = useState<OfferView[]>([]);
   const [newOffer, setNewOffer] = useState('');
   const [offerBusy, setOfferBusy] = useState<string | null>(null);
+  const [myRating, setMyRating] = useState<Rating | null | undefined>(undefined);
+
+  const rideDone = ride?.status === 'completed';
+  useEffect(() => {
+    if (!rideDone || !profile) return;
+    supabase
+      .from('ratings')
+      .select('*')
+      .eq('ride_id', id)
+      .eq('rater_id', profile.id)
+      .maybeSingle()
+      .then(({ data }) => setMyRating((data as Rating | null) ?? null));
+  }, [rideDone, id, profile]);
 
   const loadOffers = useCallback(async () => {
     const { data } = await supabase.from('ride_offers').select('*').eq('ride_id', id).eq('status', 'pending').order('amount');
@@ -187,6 +202,7 @@ export default function RideScreen() {
                 <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
                   <View style={{ flexShrink: 1 }}>
                     <Text style={{ fontWeight: '600', color: colors.ink, fontSize: 16 }}>{o.person?.full_name ?? 'Driver'}</Text>
+                    <RatingBadge avg={o.person?.rating_avg} count={o.person?.rating_count} />
                     {o.driver && (
                       <Text style={s.hint}>
                         {o.driver.car_colour} {o.driver.car_make} · {o.driver.plate}
@@ -210,6 +226,7 @@ export default function RideScreen() {
       {driver && driverProfile && ride.status !== 'cancelled' && (
         <Card title="Your driver">
           <Row label="Name" value={driverProfile.full_name} />
+          <Row label="Rating" value={<RatingBadge avg={driverProfile.rating_avg} count={driverProfile.rating_count} />} />
           <Row label="Car" value={`${driver.car_colour} ${driver.car_make}`} />
           <Row label="Plate" value={driver.plate} />
           <Note tone="info">Check the plate and ask the driver to say your name before you get in.</Note>
@@ -217,6 +234,35 @@ export default function RideScreen() {
             title={`Call ${driverProfile.full_name.split(' ')[0]}`}
             kind="secondary"
             onPress={() => openLink(`tel:${driverProfile.phone}`, `Call ${driverProfile.phone}`)}
+          />
+        </Card>
+      )}
+
+      {ride.status === 'completed' && ride.driver_id && myRating !== undefined && (
+        <Card title={myRating ? 'Thanks for your rating' : 'How was your trip?'}>
+          {myRating ? (
+            <Text style={s.p}>
+              You gave {'★'.repeat(myRating.stars)}
+              {myRating.comment ? ` · “${myRating.comment}”` : ''}
+            </Text>
+          ) : (
+            <RateBox
+              title={`Rate ${driverProfile?.full_name.split(' ')[0] ?? 'your driver'}`}
+              onSubmit={async (stars, comment) => {
+                const { data, error } = await supabase.rpc('rate_ride', { ride: ride.id, stars, comment });
+                if (error) showDialog('Could not send rating', errorText(error));
+                else setMyRating(data as Rating);
+              }}
+            />
+          )}
+          <Text style={s.hint}>Low ratings are reviewed by the team.</Text>
+          <Button
+            title="Report a problem"
+            kind="secondary"
+            onPress={async () => {
+              await supabase.from('incidents').insert({ ride_id: ride.id, reporter_id: profile!.id, kind: 'report', description: `Problem reported after ride ${ride.code}` });
+              openLink(`https://wa.me/${ADMIN_WHATSAPP}?text=${encodeURIComponent(`Problem with ride ${ride.code}: `)}`, `WhatsApp support: +${ADMIN_WHATSAPP}`);
+            }}
           />
         </Card>
       )}
