@@ -1,0 +1,163 @@
+import type { ReactNode } from 'react';
+import {
+  ActivityIndicator,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+  type TextInputProps,
+  type ViewStyle,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+
+export const colors = {
+  ink: '#1f1a24',
+  muted: '#6b6375',
+  line: '#e4dde9',
+  bg: '#faf7fc',
+  card: '#ffffff',
+  accent: '#7a2e8e',
+  accentSoft: '#f3e8f6',
+  danger: '#b00020',
+  warnBg: '#fff4e0',
+  warn: '#8a4b00',
+  ok: '#1d7a46',
+};
+
+export function Screen({ children, scroll = true }: { children: ReactNode; scroll?: boolean }) {
+  return (
+    <SafeAreaView style={{ flex: 1, backgroundColor: colors.bg }} edges={['bottom', 'left', 'right']}>
+      {scroll ? (
+        <ScrollView contentContainerStyle={s.screen} keyboardShouldPersistTaps="handled">
+          {children}
+        </ScrollView>
+      ) : (
+        <View style={[s.screen, { flex: 1 }]}>{children}</View>
+      )}
+    </SafeAreaView>
+  );
+}
+
+export function Card({ title, children, style }: { title?: string; children: ReactNode; style?: ViewStyle }) {
+  return (
+    <View style={[s.card, style]}>
+      {title ? <Text style={s.cardTitle}>{title}</Text> : null}
+      {children}
+    </View>
+  );
+}
+
+export function Field({ label, hint, ...props }: TextInputProps & { label: string; hint?: string }) {
+  return (
+    <View style={{ marginBottom: 12 }}>
+      <Text style={s.label}>{label}</Text>
+      <TextInput placeholderTextColor="#a39cab" style={s.input} {...props} />
+      {hint ? <Text style={s.hint}>{hint}</Text> : null}
+    </View>
+  );
+}
+
+type ButtonProps = {
+  title: string;
+  onPress: () => void;
+  kind?: 'primary' | 'secondary' | 'danger';
+  busy?: boolean;
+  disabled?: boolean;
+  style?: ViewStyle;
+};
+export function Button({ title, onPress, kind = 'primary', busy, disabled, style }: ButtonProps) {
+  const bg = kind === 'primary' ? colors.accent : kind === 'danger' ? colors.danger : colors.card;
+  const fg = kind === 'secondary' ? colors.ink : '#fff';
+  return (
+    <Pressable
+      accessibilityRole="button"
+      onPress={onPress}
+      disabled={disabled || busy}
+      style={({ pressed }) => [
+        s.button,
+        { backgroundColor: bg, borderWidth: kind === 'secondary' ? 1 : 0, opacity: disabled ? 0.5 : 1 },
+        pressed && { transform: [{ scale: 0.98 }] },
+        style,
+      ]}
+    >
+      {busy ? <ActivityIndicator color={fg} /> : <Text style={[s.buttonText, { color: fg }]}>{title}</Text>}
+    </Pressable>
+  );
+}
+
+export function Choice<T extends string>({
+  options,
+  value,
+  onChange,
+}: {
+  options: { value: T; label: string }[];
+  value: T;
+  onChange: (v: T) => void;
+}) {
+  return (
+    <View style={s.choiceRow}>
+      {options.map((o) => (
+        <Pressable
+          key={o.value}
+          onPress={() => onChange(o.value)}
+          style={[s.chip, value === o.value && s.chipOn]}
+          accessibilityState={{ selected: value === o.value }}
+        >
+          <Text style={[s.chipText, value === o.value && { color: '#fff' }]}>{o.label}</Text>
+        </Pressable>
+      ))}
+    </View>
+  );
+}
+
+export function Check({ checked, onToggle, label }: { checked: boolean; onToggle: () => void; label: string }) {
+  return (
+    <Pressable onPress={onToggle} style={s.checkRow} accessibilityRole="checkbox" accessibilityState={{ checked }}>
+      <View style={[s.box, checked && { backgroundColor: colors.accent, borderColor: colors.accent }]}>
+        {checked ? <Text style={{ color: '#fff', fontWeight: '700' }}>✓</Text> : null}
+      </View>
+      <Text style={{ flex: 1, color: colors.ink }}>{label}</Text>
+    </Pressable>
+  );
+}
+
+export function Note({ children, tone = 'warn' }: { children: ReactNode; tone?: 'warn' | 'info' | 'error' }) {
+  const bg = tone === 'warn' ? colors.warnBg : tone === 'error' ? '#fde7ea' : colors.accentSoft;
+  const fg = tone === 'warn' ? colors.warn : tone === 'error' ? colors.danger : colors.accent;
+  return (
+    <View style={{ backgroundColor: bg, borderRadius: 8, padding: 12, marginBottom: 12 }}>
+      <Text style={{ color: fg }}>{children}</Text>
+    </View>
+  );
+}
+
+export function Row({ label, value }: { label: string; value: ReactNode }) {
+  return (
+    <View style={s.row}>
+      <Text style={{ color: colors.muted }}>{label}</Text>
+      <Text style={{ color: colors.ink, fontWeight: '500', flexShrink: 1, textAlign: 'right' }}>{value}</Text>
+    </View>
+  );
+}
+
+export const s = StyleSheet.create({
+  screen: { padding: 16, paddingBottom: 48, gap: 4 },
+  card: { backgroundColor: colors.card, borderRadius: 12, borderWidth: 1, borderColor: colors.line, padding: 16, marginBottom: 14 },
+  cardTitle: { fontSize: 16, fontWeight: '600', color: colors.ink, marginBottom: 10 },
+  h1: { fontSize: 24, fontWeight: '700', color: colors.ink, marginBottom: 4 },
+  p: { color: colors.muted, marginBottom: 12, lineHeight: 21 },
+  label: { fontSize: 14, fontWeight: '500', color: colors.ink, marginBottom: 4 },
+  hint: { fontSize: 13, color: colors.muted, marginTop: 4 },
+  input: { borderWidth: 1, borderColor: colors.line, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 10, fontSize: 16, color: colors.ink, backgroundColor: '#fff' },
+  button: { borderRadius: 10, borderColor: colors.line, paddingVertical: 14, paddingHorizontal: 16, alignItems: 'center', marginTop: 6 },
+  buttonText: { fontSize: 16, fontWeight: '600' },
+  choiceRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 12 },
+  chip: { borderWidth: 1, borderColor: colors.line, borderRadius: 999, paddingVertical: 8, paddingHorizontal: 14, backgroundColor: '#fff' },
+  chipOn: { backgroundColor: colors.accent, borderColor: colors.accent },
+  chipText: { color: colors.ink, fontWeight: '500' },
+  checkRow: { flexDirection: 'row', gap: 10, alignItems: 'flex-start', marginVertical: 8 },
+  box: { width: 22, height: 22, borderRadius: 6, borderWidth: 1.5, borderColor: colors.muted, alignItems: 'center', justifyContent: 'center', marginTop: 1 },
+  row: { flexDirection: 'row', justifyContent: 'space-between', gap: 12, paddingVertical: 6 },
+});

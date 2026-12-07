@@ -1,0 +1,186 @@
+import { useCallback, useEffect, useState } from 'react';
+import { Alert, Linking, Text } from 'react-native';
+import { Button, Card, Choice, colors, Field, Note, Row, s, Screen } from '../../components/ui';
+import { useAuth } from '../../lib/auth';
+import { errorText, supabase } from '../../lib/supabase';
+import { PASSENGER_LABEL, STATUS_LABEL, type Driver, type Profile, type Ride } from '../../lib/types';
+
+type Incident = {
+  id: string;
+  ride_id: string | null;
+  reporter_id: string;
+  kind: 'sos' | 'report';
+  description: string | null;
+  lat: number | null;
+  lng: number | null;
+  resolved: boolean;
+  created_at: string;
+};
+
+type Tab = 'alerts' | 'drivers' | 'rides';
+
+export default function AdminHome() {
+  const { signOut } = useAuth();
+  const [tab, setTab] = useState<Tab>('alerts');
+  const [drivers, setDrivers] = useState<Driver[]>([]);
+  const [people, setPeople] = useState<Record<string, Profile>>({});
+  const [rides, setRides] = useState<Ride[]>([]);
+  const [incidents, setIncidents] = useState<Incident[]>([]);
+
+  const load = useCallback(async () => {
+    const [d, p, r, i] = await Promise.all([
+      supabase.from('drivers').select('*').order('created_at', { ascending: false }),
+      supabase.from('profiles').select('*'),
+      supabase.from('rides').select('*').order('created_at', { ascending: false }).limit(50),
+      supabase.from('incidents').select('*').eq('resolved', false).order('created_at', { ascending: false }),
+    ]);
+    setDrivers((d.data as Driver[]) ?? []);
+    setPeople(Object.fromEntries(((p.data as Profile[]) ?? []).map((x) => [x.id, x])));
+    setRides((r.data as Ride[]) ?? []);
+    setIncidents((i.data as Incident[]) ?? []);
+  }, []);
+
+  useEffect(() => {
+    load();
+    const ch = supabase
+      .channel('admin')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'incidents' }, (pl) => {
+        if (pl.eventType === 'INSERT' && (pl.new as Incident).kind === 'sos') Alert.alert('SOS received', 'Open Alerts now.');
+        load();
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'rides' }, () => load())
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'drivers' }, () => load())
+      .subscribe();
+    return () => {
+      supabase.removeChannel(ch);
+    };
+  }, [load]);
+
+  const pending = drivers.filter((d) => d.status === 'pending').length;
+
+  return (
+    <Screen>
+      <Choice<Tab>
+        options={[
+          { value: 'alerts', label: `Alerts (${incidents.length})` },
+          { value: 'drivers', label: `Drivers${pending ? ` (${pending} to check)` : ''}` },
+          { value: 'rides', label: 'Rides' },
+        ]}
+        value={tab}
+        onChange={setTab}
+      />
+
+      {tab === 'alerts' && (
+        <>
+          {incidents.length === 0 && <Text style={s.p}>No open alerts.</Text>}
+          {incidents.map((i) => {
+            const who = people[i.reporter_id];
+            return (
+              <Card key={i.id} style={{ borderColor: i.kind === 'sos' ? colors.danger : colors.line }}>
+                <Text style={{ fontWeight: '700', color: i.kind === 'sos' ? colors.danger : colors.ink }}>
+                  {i.kind === 'sos' ? 'SOS' : 'Report'} · {new Date(i.created_at).toLocaleString()}
+                </Text>
+                <Row label="From" value={who ? `${who.full_name} (${who.role})` : '…'} />
+                {i.description ? <Row label="Details" value={i.description} /> : null}
+                {who && <Button title={`Call ${who.full_name.split(' ')[0]}`} onPress={() => Linking.openURL(`tel:${who.phone}`)} />}
+                {i.lat != null && (
+                  <Button title="Open location" kind="secondary" onPress={() => Linking.openURL(`https://maps.google.com/?q=${i.lat},${i.lng}`)} />
+                )}
+                <Button
+                  title="Mark resolved"
+                  kind="secondary"
+                  onPress={async () => {
+                    await supabase.from('incidents').update({ resolved: true }).eq('id', i.id);
+                    load();
+                  }}
+                />
+              </Card>
+            );
+          })}
+        </>
+      )}
+
+      {tab === 'drivers' && (
+        <>
+          {drivers.length === 0 && <Text style={s.p}>No driver applications yet.</Text>}
+          {[...drivers]
+            .sort((a, b) => Number(b.status === 'pending') - Number(a.status === 'pending'))
+            .map((d) => (
+              <DriverCard key={d.id} driver={d} person={people[d.id]} onChange={load} />
+            ))}
+        </>
+      )}
+
+      {tab === 'rides' &&
+        rides.map((r) => (
+          <Card key={r.id}>
+            <Text style={{ fontWeight: '600', color: colors.ink }}>
+              {r.code} · {STATUS_LABEL[r.status]}
+            </Text>
+            <Text style={s.hint}>{new Date(r.created_at).toLocaleString()}</Text>
+            <Row label="Rider" value={people[r.rider_id]?.full_name ?? '…'} />
+            <Row label="Driver" value={r.driver_id ? people[r.driver_id]?.full_name ?? '…' : '–'} />
+            <Row label="Trip" value={`${r.pickup_text} → ${r.dropoff_text}`} />
+            <Row label="Passengers" value={r.passengers.map((p) => `${p.name} (${PASSENGER_LABEL[p.type]})`).join(', ')} />
+            {r.fare != null && <Row label="Fare" value={`N$${r.fare}`} />}
+            {r.cancel_reason ? <Row label="Cancelled" value={`${r.cancelled_by}: ${r.cancel_reason}`} /> : null}
+            {['requested', 'accepted', 'arrived', 'in_progress'].includes(r.status) && (
+              <Button
+                title="Cancel ride"
+                kind="secondary"
+                onPress={async () => {
+                  const { error } = await supabase.rpc('cancel_ride', { ride: r.id, reason: 'Cancelled by admin' });
+                  if (error) Alert.alert('Error', errorText(error));
+                  load();
+                }}
+              />
+            )}
+          </Card>
+        ))}
+
+      <Button title="Sign out" kind="secondary" onPress={signOut} style={{ marginTop: 20 }} />
+    </Screen>
+  );
+}
+
+function DriverCard({ driver: d, person, onChange }: { driver: Driver; person?: Profile; onChange: () => void }) {
+  const [note, setNote] = useState(d.admin_note ?? '');
+  const [busy, setBusy] = useState(false);
+  const today = new Date().toISOString().slice(0, 10);
+  const expired = (v: string) => v < today;
+  const dateRow = (label: string, v: string) => (
+    <Row label={label} value={<Text style={{ color: expired(v) ? colors.danger : colors.ink }}>{v}{expired(v) ? ' (expired)' : ''}</Text>} />
+  );
+
+  async function setStatus(status: Driver['status']) {
+    setBusy(true);
+    const { error } = await supabase.from('drivers').update({ status, admin_note: note.trim() || null }).eq('id', d.id);
+    setBusy(false);
+    if (error) Alert.alert('Could not update', errorText(error));
+    onChange();
+  }
+
+  return (
+    <Card>
+      <Text style={{ fontWeight: '700', color: colors.ink }}>
+        {person?.full_name ?? '…'} · {d.status}
+        {d.is_online ? ' · online' : ''}
+      </Text>
+      {person && <Row label="Phone" value={person.phone} />}
+      <Row label="Car" value={`${d.car_colour} ${d.car_make}, ${d.plate}`} />
+      <Row label="Permit no." value={d.permit_number} />
+      {dateRow('Permit expiry', d.permit_expiry)}
+      {dateRow('PrDP expiry', d.prdp_expiry)}
+      {dateRow('Roadworthy expiry', d.roadworthy_expiry)}
+      {dateRow('Insurance expiry', d.insurance_expiry)}
+      <Row label="Police clearance" value={d.police_clearance_date} />
+      {d.status === 'pending' && (
+        <Note>Approve only after you have seen the original permit, PrDP, roadworthy, insurance, ID and police clearance.</Note>
+      )}
+      <Field label="Note to driver (optional)" value={note} onChangeText={setNote} />
+      {d.status !== 'approved' && <Button title="Approve" busy={busy} onPress={() => setStatus('approved')} />}
+      {d.status !== 'suspended' && <Button title="Suspend" kind="secondary" busy={busy} onPress={() => setStatus('suspended')} />}
+      {d.status === 'suspended' && <Button title="Move back to review" kind="secondary" busy={busy} onPress={() => setStatus('pending')} />}
+    </Card>
+  );
+}
