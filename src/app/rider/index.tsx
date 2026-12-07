@@ -3,9 +3,10 @@ import { useCallback, useEffect, useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { Button, Card, Check, Choice, colors, FareStepper, Field, Note, Row, s, Screen } from '../../components/ui';
 import { useAuth } from '../../lib/auth';
-import { AreaPicker, OTHER_AREA } from '../../components/AreaPicker';
-import { AREAS, distanceKm, estimateFare, findArea, money } from '../../lib/fares';
-import { currentPosition } from '../../lib/location';
+import { LiveMap, type MapPin } from '../../components/LiveMap';
+import { PlacePicker } from '../../components/PlacePicker';
+import { estimateFare, money } from '../../lib/fares';
+import { nearestArea, type Place } from '../../lib/places';
 import { errorText, supabase } from '../../lib/supabase';
 import {
   ACTIVE,
@@ -22,10 +23,9 @@ const TYPES = (Object.keys(PASSENGER_LABEL) as PassengerType[]).map((t) => ({ va
 export default function RiderHome() {
   const { profile, signOut } = useAuth();
   const [rides, setRides] = useState<Ride[]>([]);
-  const [pickupArea, setPickupArea] = useState('');
+  const [from, setFrom] = useState<Place | null>(null);
   const [pickup, setPickup] = useState('');
-  const [pickupGps, setPickupGps] = useState<{ lat: number; lng: number } | null>(null);
-  const [dropoffArea, setDropoffArea] = useState('');
+  const [to, setTo] = useState<Place | null>(null);
   const [dropoff, setDropoff] = useState('');
   const [when, setWhen] = useState<'now' | 'later'>('now');
   const [laterText, setLaterText] = useState('');
@@ -39,7 +39,6 @@ export default function RiderHome() {
   const [offer, setOffer] = useState('');
   const [offerTouched, setOfferTouched] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [locBusy, setLocBusy] = useState(false);
   const [err, setErr] = useState('');
 
   const load = useCallback(async () => {
@@ -54,8 +53,6 @@ export default function RiderHome() {
     ...others,
   ];
 
-  const from = pickupGps ?? findArea(pickupArea);
-  const to = findArea(dropoffArea);
   const estimate = estimateFare(from, to);
   // Start her offer at the suggested fare until she changes it herself.
   const suggested = estimate?.fare;
@@ -63,27 +60,9 @@ export default function RiderHome() {
     if (!offerTouched) setOffer(suggested ? String(suggested) : '');
   }, [suggested, offerTouched]);
 
-  async function useMyLocation() {
-    setLocBusy(true);
-    try {
-      const pos = await currentPosition();
-      if (!pos) setErr('Location permission was not given. Type your pickup instead.');
-      else {
-        setPickupGps(pos);
-        // Pick the nearest listed area so the fare can be estimated.
-        const nearest = [...AREAS].sort((a, b) => distanceKm(pos, a) - distanceKm(pos, b))[0];
-        if (!pickupArea && distanceKm(pos, nearest) < 5) setPickupArea(nearest.name);
-      }
-    } finally {
-      setLocBusy(false);
-    }
-  }
-
   async function book() {
     setErr('');
-    if (!pickupArea || !dropoffArea) return setErr('Choose a pickup and a drop-off area.');
-    if (pickupArea === OTHER_AREA && !pickup.trim()) return setErr('Describe where we should pick you up.');
-    if (dropoffArea === OTHER_AREA && !dropoff.trim()) return setErr('Describe where you are going.');
+    if (!from || !to) return setErr('Choose where to pick you up and where you are going.');
     if (when === 'later' && !laterText.trim()) return setErr('Say when you need the ride, e.g. "Sat 18:30".');
     if (!passengers.length) return setErr('Add at least one passenger.');
     if (passengers.some((p) => !p.name.trim())) return setErr('Give every passenger a name.');
@@ -100,14 +79,14 @@ export default function RiderHome() {
         .from('rides')
         .insert({
           rider_id: profile!.id,
-          pickup_area: pickupArea,
-          pickup_text: place(pickup, pickupArea),
-          pickup_lat: from?.lat ?? null,
-          pickup_lng: from?.lng ?? null,
-          dropoff_area: dropoffArea,
-          dropoff_text: place(dropoff, dropoffArea),
-          dropoff_lat: to?.lat ?? null,
-          dropoff_lng: to?.lng ?? null,
+          pickup_area: nearestArea(from),
+          pickup_text: place(from, pickup),
+          pickup_lat: from.lat,
+          pickup_lng: from.lng,
+          dropoff_area: nearestArea(to),
+          dropoff_text: place(to, dropoff),
+          dropoff_lat: to.lat,
+          dropoff_lng: to.lng,
           fare_estimate: estimate?.fare ?? null,
           offered_fare: offered,
           payment_method: pay,
@@ -119,7 +98,7 @@ export default function RiderHome() {
         .select()
         .single();
       if (error) throw error;
-      setPickup(''); setPickupGps(null); setDropoff(''); setPickupArea(''); setDropoffArea(''); setOfferTouched(false); setOthers([]); setNotes(''); setAgree(false); setLaterText('');
+      setPickup(''); setDropoff(''); setFrom(null); setTo(null); setOfferTouched(false); setOthers([]); setNotes(''); setAgree(false); setLaterText('');
       router.push(`/rider/ride/${(data as Ride).id}`);
     } catch (e) {
       setErr(errorText(e));
@@ -143,23 +122,17 @@ export default function RiderHome() {
       ))}
 
       <Card title="Where to?">
-        <AreaPicker label="Pickup area" value={pickupArea} onChange={setPickupArea} />
-        <Field label="Pickup details" value={pickup} onChangeText={setPickup} placeholder="Street and house number, or landmark" />
-        <Button
-          title={pickupGps ? 'GPS location added ✓' : 'Use my current location'}
-          kind="secondary"
-          busy={locBusy}
-          onPress={useMyLocation}
-          style={{ marginTop: -4, marginBottom: 12 }}
-        />
-        <AreaPicker label="Drop-off area" value={dropoffArea} onChange={setDropoffArea} />
-        <Field label="Drop-off details" value={dropoff} onChangeText={setDropoff} placeholder="Street and house number, or landmark" />
+        <PlacePicker label="Pickup" value={from} onChange={setFrom} allowGps pinColor={colors.ok} />
+        <Field label="Pickup directions (optional)" value={pickup} onChangeText={setPickup} placeholder="House number, gate colour, entrance…" />
+        <PlacePicker label="Drop-off" value={to} onChange={setTo} pinColor={colors.accent} />
+        <Field label="Drop-off directions (optional)" value={dropoff} onChangeText={setDropoff} placeholder="House number, entrance…" />
+        {(from || to) && <LiveMap pins={tripPins(from, to)} height={220} />}
         <Text style={s.label}>Your offer</Text>
         <FareStepper value={offer} onChange={(v) => { setOffer(v); setOfferTouched(true); }} />
         <Text style={[s.hint, { marginTop: -6, marginBottom: 12 }]}>
           {estimate
             ? `Suggested fare for about ${estimate.km} km: ${money(estimate.fare)}. Offer what you think is fair. Drivers accept or counter, and you choose.`
-            : 'Choose both areas to see a suggested fare. Drivers accept your offer or counter, and you choose.'}
+            : 'Choose a pickup and drop-off to see a suggested fare. Drivers accept your offer or counter, and you choose.'}
         </Text>
         <Text style={s.label}>When</Text>
         <Choice options={[{ value: 'now', label: 'Now' }, { value: 'later', label: 'Later' }]} value={when} onChange={setWhen} />
@@ -220,8 +193,14 @@ export default function RiderHome() {
   );
 }
 
-function place(detail: string, area: string) {
-  const d = detail.trim();
-  if (area === OTHER_AREA) return d;
-  return d ? `${d}, ${area}` : area;
+function place(p: Place, extra: string) {
+  const base = p.detail && p.detail !== 'Area' ? `${p.name}, ${p.detail}` : p.name;
+  return extra.trim() ? `${base} (${extra.trim()})` : base;
+}
+
+function tripPins(from: Place | null, to: Place | null): MapPin[] {
+  const pins: MapPin[] = [];
+  if (from) pins.push({ id: 'from', lat: from.lat, lng: from.lng, label: 'Pickup', color: '#1d7a46' });
+  if (to) pins.push({ id: 'to', lat: to.lat, lng: to.lng, label: 'Drop-off', color: '#7a2e8e' });
+  return pins;
 }

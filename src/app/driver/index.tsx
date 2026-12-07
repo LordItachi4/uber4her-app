@@ -269,7 +269,7 @@ function OnDuty({ driver, me, onEditDocs, signOut }: { driver: Driver; me: Profi
           )}
           {current.status === 'in_progress' && (
             <>
-              <Button title="Navigate to drop-off" kind="secondary" onPress={() => openLink(mapsLink(null, null, current.dropoff_text))} />
+              <Button title="Navigate to drop-off" kind="secondary" onPress={() => openLink(mapsLink(current.dropoff_lat, current.dropoff_lng, current.dropoff_text))} />
               <Button
                 title={`Complete trip · collect ${money(current.fare)}`}
                 busy={busy === 'adv'}

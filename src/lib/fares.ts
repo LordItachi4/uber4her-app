@@ -51,7 +51,7 @@ export function distanceKm(a: { lat: number; lng: number }, b: { lat: number; ln
 }
 
 export function estimateFare(from: { lat: number; lng: number } | null, to: { lat: number; lng: number } | null) {
-  if (!from || !to) return null;
+  if (!from || !to || ![from.lat, from.lng, to.lat, to.lng].every(Number.isFinite)) return null;
   const km = distanceKm(from, to) * FARE.roadFactor;
   const raw = Math.max(FARE.minimum, FARE.base + km * FARE.perKm);
   return { km: Math.round(km * 10) / 10, fare: Math.ceil(raw / FARE.roundTo) * FARE.roundTo };

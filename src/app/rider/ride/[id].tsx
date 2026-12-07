@@ -108,6 +108,8 @@ export default function RideScreen() {
   const pins: MapPin[] = [];
   if (ride.pickup_lat != null && ride.pickup_lng != null)
     pins.push({ id: 'pickup', lat: ride.pickup_lat, lng: ride.pickup_lng, label: 'Pickup', color: colors.ok });
+  if (ride.dropoff_lat != null && ride.dropoff_lng != null && ride.status !== 'arrived')
+    pins.push({ id: 'dropoff', lat: ride.dropoff_lat, lng: ride.dropoff_lng, label: 'Drop-off', color: colors.accent });
   if (driver?.lat != null && driver?.lng != null && ['accepted', 'arrived', 'in_progress'].includes(ride.status))
     pins.push({ id: 'driver', lat: driver.lat, lng: driver.lng, label: driver.plate });
 
