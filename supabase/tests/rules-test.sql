@@ -32,25 +32,42 @@ select status, approved_at is not null as approved_at_set from drivers;
 \echo '--- rider bookings'
 set request.uid='00000000-0000-0000-0000-00000000000b';
 \echo 'EXPECT ERROR: only men'
-insert into rides (rider_id,pickup_text,dropoff_text,payment_method,passengers) values ('00000000-0000-0000-0000-00000000000b','A','B','cash','[{"name":"Tom","type":"man"}]');
+insert into rides (rider_id,pickup_text,dropoff_text,payment_method,offered_fare,passengers) values ('00000000-0000-0000-0000-00000000000b','A','B','cash',80,'[{"name":"Tom","type":"man"}]');
 \echo 'EXPECT ERROR: 5 passengers'
-insert into rides (rider_id,pickup_text,dropoff_text,payment_method,passengers) values ('00000000-0000-0000-0000-00000000000b','A','B','cash','[{"name":"a","type":"woman"},{"name":"b","type":"woman"},{"name":"c","type":"woman"},{"name":"d","type":"woman"},{"name":"e","type":"woman"}]');
+insert into rides (rider_id,pickup_text,dropoff_text,payment_method,offered_fare,passengers) values ('00000000-0000-0000-0000-00000000000b','A','B','cash',80,'[{"name":"a","type":"woman"},{"name":"b","type":"woman"},{"name":"c","type":"woman"},{"name":"d","type":"woman"},{"name":"e","type":"woman"}]');
 \echo 'EXPECT ERROR: driver cannot book'
 set request.uid='00000000-0000-0000-0000-00000000000c';
-insert into rides (rider_id,pickup_text,dropoff_text,payment_method,passengers) values ('00000000-0000-0000-0000-00000000000c','A','B','cash','[{"name":"C","type":"woman"}]');
+insert into rides (rider_id,pickup_text,dropoff_text,payment_method,offered_fare,passengers) values ('00000000-0000-0000-0000-00000000000c','A','B','cash',80,'[{"name":"C","type":"woman"}]');
 set request.uid='00000000-0000-0000-0000-00000000000b';
-insert into rides (id,rider_id,pickup_text,dropoff_text,payment_method,passengers) values ('10000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-00000000000b','Maerua Mall','Klein Windhoek','cash','[{"name":"Rider B","type":"woman"},{"name":"John","type":"man"}]');
+\echo 'EXPECT ERROR: rider cannot preset agreed fare'
+insert into rides (rider_id,pickup_text,dropoff_text,payment_method,offered_fare,fare,passengers) values ('00000000-0000-0000-0000-00000000000b','A','B','cash',80,10,'[{"name":"B","type":"woman"}]');
+insert into rides (id,rider_id,pickup_text,dropoff_text,payment_method,offered_fare,passengers) values ('10000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-00000000000b','Maerua Mall','Klein Windhoek','cash',60,'[{"name":"Rider B","type":"woman"},{"name":"John","type":"man"}]');
 \echo 'rider D sees 0 rides:'
 set request.uid='00000000-0000-0000-0000-00000000000d';
 select count(*) from rides;
 \echo 'EXPECT ERROR: rider D cannot cancel B ride'
 select status from cancel_ride('10000000-0000-0000-0000-000000000001','x');
-\echo '--- driver goes online, sees request and rider name, accepts'
+\echo '--- driver goes online, sees request and rider name, counter-offers'
 set request.uid='00000000-0000-0000-0000-00000000000c';
+insert into push_tokens values ('ExponentPushToken[driverC]','00000000-0000-0000-0000-00000000000c');
 update drivers set is_online=true, lat=-22.56, lng=17.07;
-select code is not null, status from rides;
+select code is not null, status, offered_fare from rides;
 select full_name from profiles where id='00000000-0000-0000-0000-00000000000b';
-select status from accept_ride('10000000-0000-0000-0000-000000000001');
+select amount, status from make_offer('10000000-0000-0000-0000-000000000001', 75);
+\echo 'EXPECT ERROR: driver cannot choose her own offer'
+select status from choose_offer((select id from ride_offers limit 1));
+\echo '--- rider sees the offer and the driver, raises her price, then picks it'
+set request.uid='00000000-0000-0000-0000-00000000000b';
+insert into push_tokens values ('ExponentPushToken[riderB]','00000000-0000-0000-0000-00000000000b');
+select o.amount, p.full_name, d.plate from ride_offers o join profiles p on p.id=o.driver_id join drivers d on d.id=o.driver_id;
+select offered_fare from change_offer('10000000-0000-0000-0000-000000000001', 70);
+\echo 'EXPECT ERROR: rider cannot write offers directly'
+insert into ride_offers (ride_id, driver_id, amount) values ('10000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-00000000000c',1);
+select status, fare from choose_offer((select id from ride_offers limit 1));
+\echo 'EXPECT ERROR: rider D cannot see other people offers (0 rows)'
+set request.uid='00000000-0000-0000-0000-00000000000d';
+select count(*) from ride_offers;
+set request.uid='00000000-0000-0000-0000-00000000000c';
 \echo 'EXPECT ERROR: skip to completed'
 select status from advance_ride('10000000-0000-0000-0000-000000000001','completed');
 select status from advance_ride('10000000-0000-0000-0000-000000000001','arrived');
@@ -71,3 +88,7 @@ select kind from incidents; select count(*) as admin_sees_rides from rides;
 set request.uid='00000000-0000-0000-0000-00000000000c';
 update drivers set plate='N 999 W';
 select status, is_online from drivers;
+
+\echo '--- pushes that would have been sent (title: body)'
+reset role;
+select m->>'to' as to_token, m->>'title' as title, m->>'body' as body from net.sent, jsonb_array_elements(body) m order by net.sent.id;

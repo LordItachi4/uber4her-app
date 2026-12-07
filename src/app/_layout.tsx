@@ -3,6 +3,7 @@ import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { colors } from '../components/ui';
 import { Text, View } from 'react-native';
+import { AlertsHost } from '../lib/alerts';
 import { AuthProvider } from '../lib/auth';
 import { DialogHost } from '../lib/dialog';
 import { DEMO } from '../lib/supabase';
@@ -32,6 +33,7 @@ export default function RootLayout() {
           <Stack.Screen name="driver/index" options={{ title: 'Driver', headerBackVisible: false }} />
           <Stack.Screen name="admin/index" options={{ title: 'Admin', headerBackVisible: false }} />
         </Stack>
+        <AlertsHost />
         <DialogHost />
       </AuthProvider>
     </SafeAreaProvider>

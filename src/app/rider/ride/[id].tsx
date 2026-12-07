@@ -1,13 +1,16 @@
 import { useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
-import { Text } from 'react-native';
+import { Text, View } from 'react-native';
 import { LiveMap, type MapPin } from '../../../components/LiveMap';
-import { Button, Card, colors, Note, Row, s, Screen } from '../../../components/ui';
+import { Button, Card, colors, FareStepper, Note, Row, s, Screen } from '../../../components/ui';
+import { money } from '../../../lib/fares';
 import { openLink, showDialog } from '../../../lib/dialog';
 import { useAuth } from '../../../lib/auth';
 import { shareTrip, sos, tripText } from '../../../lib/safety';
 import { errorText, supabase } from '../../../lib/supabase';
-import { PASSENGER_LABEL, PAYMENT_LABEL, STATUS_LABEL, type Driver, type Profile, type Ride } from '../../../lib/types';
+import { PASSENGER_LABEL, PAYMENT_LABEL, STATUS_LABEL, type Driver, type Profile, type Ride, type RideOffer } from '../../../lib/types';
+
+type OfferView = RideOffer & { driver?: Driver; person?: Profile };
 
 export default function RideScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -16,6 +19,36 @@ export default function RideScreen() {
   const [driver, setDriver] = useState<Driver | null>(null);
   const [driverProfile, setDriverProfile] = useState<Profile | null>(null);
   const [busy, setBusy] = useState(false);
+  const [offers, setOffers] = useState<OfferView[]>([]);
+  const [newOffer, setNewOffer] = useState('');
+  const [offerBusy, setOfferBusy] = useState<string | null>(null);
+
+  const loadOffers = useCallback(async () => {
+    const { data } = await supabase.from('ride_offers').select('*').eq('ride_id', id).eq('status', 'pending').order('amount');
+    const list = (data as RideOffer[]) ?? [];
+    const ids = list.map((o) => o.driver_id);
+    const [d, p] = ids.length
+      ? await Promise.all([supabase.from('drivers').select('*').in('id', ids), supabase.from('profiles').select('*').in('id', ids)])
+      : [{ data: [] }, { data: [] }];
+    setOffers(
+      list.map((o) => ({
+        ...o,
+        driver: ((d.data as Driver[]) ?? []).find((x) => x.id === o.driver_id),
+        person: ((p.data as Profile[]) ?? []).find((x) => x.id === o.driver_id),
+      })),
+    );
+  }, [id]);
+
+  useEffect(() => {
+    loadOffers();
+    const ch = supabase
+      .channel(`offers-${id}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'ride_offers', filter: `ride_id=eq.${id}` }, () => loadOffers())
+      .subscribe();
+    return () => {
+      supabase.removeChannel(ch);
+    };
+  }, [id, loadOffers]);
 
   const loadDriver = useCallback(async (driverId: string | null) => {
     if (!driverId) return;
@@ -81,6 +114,24 @@ export default function RideScreen() {
   const canCancel = ['requested', 'accepted', 'arrived'].includes(ride.status);
   const live = ride.status !== 'cancelled' && ride.status !== 'completed';
 
+  async function choose(o: OfferView) {
+    setOfferBusy(o.id);
+    const { error } = await supabase.rpc('choose_offer', { offer: o.id });
+    setOfferBusy(null);
+    if (error) showDialog('Could not accept', errorText(error));
+    loadOffers();
+  }
+
+  async function changeOffer() {
+    const amount = Number(newOffer);
+    if (!amount) return;
+    setOfferBusy('change');
+    const { error } = await supabase.rpc('change_offer', { ride: ride!.id, amount });
+    setOfferBusy(null);
+    if (error) showDialog('Could not change your offer', errorText(error));
+    else setNewOffer('');
+  }
+
   function cancel() {
     showDialog('Cancel this ride?', undefined, [
       { text: 'Keep ride', style: 'cancel' },
@@ -108,6 +159,50 @@ export default function RideScreen() {
         </Note>
       )}
 
+      {ride.status === 'requested' && (
+        <>
+          <Card title={`Your offer: ${money(ride.offered_fare)}`}>
+            <Text style={s.hint}>
+              Nearby drivers can accept your price or offer a different one. Pick the offer you like.
+              {ride.fare_estimate ? ` Suggested fare: ${money(ride.fare_estimate)}.` : ''}
+            </Text>
+            <Text style={[s.label, { marginTop: 12 }]}>Change your offer</Text>
+            <FareStepper value={newOffer || String(ride.offered_fare)} onChange={setNewOffer} />
+            <Button
+              title="Update offer"
+              kind="secondary"
+              busy={offerBusy === 'change'}
+              disabled={!newOffer || Number(newOffer) === Number(ride.offered_fare)}
+              onPress={changeOffer}
+            />
+          </Card>
+          <Text style={[s.label, { fontSize: 16 }]}>Offers from drivers ({offers.length})</Text>
+          {offers.length === 0 && <Text style={s.p}>Waiting for drivers to respond…</Text>}
+          {offers.map((o) => {
+            const same = Number(o.amount) === Number(ride.offered_fare);
+            return (
+              <Card key={o.id} style={{ borderColor: same ? colors.accent : colors.line }}>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <View style={{ flexShrink: 1 }}>
+                    <Text style={{ fontWeight: '600', color: colors.ink, fontSize: 16 }}>{o.person?.full_name ?? 'Driver'}</Text>
+                    {o.driver && (
+                      <Text style={s.hint}>
+                        {o.driver.car_colour} {o.driver.car_make} · {o.driver.plate}
+                      </Text>
+                    )}
+                  </View>
+                  <View style={{ alignItems: 'flex-end' }}>
+                    <Text style={{ fontSize: 22, fontWeight: '700', color: colors.ink }}>{money(o.amount)}</Text>
+                    <Text style={[s.hint, { marginTop: 0 }]}>{same ? 'Your price' : 'Counter-offer'}</Text>
+                  </View>
+                </View>
+                <Button title={`Accept ${money(o.amount)}`} busy={offerBusy === o.id} onPress={() => choose(o)} />
+              </Card>
+            );
+          })}
+        </>
+      )}
+
       {pins.length > 0 && <LiveMap pins={pins} />}
 
       {driver && driverProfile && ride.status !== 'cancelled' && (
@@ -128,7 +223,7 @@ export default function RideScreen() {
         <Row label="From" value={ride.pickup_text} />
         <Row label="To" value={ride.dropoff_text} />
         <Row label="Payment" value={PAYMENT_LABEL[ride.payment_method]} />
-        {ride.fare != null && <Row label="Fare" value={`N$${ride.fare}`} />}
+        <Row label="Fare" value={ride.fare != null ? `${money(ride.fare)} agreed` : `${money(ride.offered_fare)} offered`} />
         <Text style={[s.label, { marginTop: 8 }]}>Passengers</Text>
         {ride.passengers.map((p, i) => (
           <Text key={i} style={{ color: colors.ink }}>

@@ -3,11 +3,24 @@
 A ride-hailing app for Windhoek where **riders are women and drivers are women with valid permits**.
 One Expo (React Native) app for Android and iOS, with three roles:
 
-- **Rider:** book a ride, list everyone riding, see the driver's name, car, plate and live location, share the trip, SOS, cancel.
-- **Driver:** apply with car and permit details, go online once approved, accept requests, check passenger names at pickup, refuse unlisted passengers, complete trips with the fare, SOS.
+- **Rider:** book a ride, offer a fare, pick from drivers' offers, list everyone riding, see the driver's name, car, plate and live location, share the trip, SOS, cancel.
+- **Driver:** apply with car and permit details, go online once approved, accept a rider's price or counter-offer, check passenger names at pickup, refuse unlisted passengers, complete trips with the fare, SOS.
 - **Admin (you):** approve or suspend drivers, see SOS alerts and reports, see and cancel rides.
 
-Everything runs on free tiers: Supabase (database, login, live updates) and OpenStreetMap (maps). No Google Maps key, no SMS provider.
+Everything runs on free tiers: Supabase (database, login, live updates), OpenStreetMap (maps) and Expo's push service (notifications). No Google Maps key, no SMS provider.
+
+## Fares and negotiation
+
+1. The rider picks her pickup and drop-off areas. The app suggests a fare from the distance (`src/lib/fares.ts`: N$25 + N$9 per km, minimum N$50, rounded up to N$5; change the numbers there).
+2. She offers any price, starting from the suggestion.
+3. Online drivers see the request and either accept her price or send a counter-offer. She can raise or lower her offer while she waits.
+4. She sees every offer with the driver's name, car and plate, and picks one. That driver gets the ride at that price. The other offers lapse.
+5. The agreed fare is fixed. The driver collects it at the end (cash, EFT or eWallet).
+
+## Notifications
+
+- **In the app (works now, also in the preview):** a banner for new requests, new offers, offer accepted, driver on the way, driver arrived, trip complete and cancellations.
+- **On the phone's lock screen (free):** sent by the database through Expo's push service. To switch it on you need a free Expo account: run `npx eas-cli@latest init` once so `app.json` gets a project ID. Push notifications do not work in Expo Go on Android; test them with a development build (`npx eas-cli@latest build --profile development`).
 
 ## Live preview (no setup)
 
@@ -54,10 +67,10 @@ These are checked on the server (`supabase/schema.sql`), so a modified app canno
 ## Known limits of this first version
 
 - Drivers share location only while the app is open (no background tracking yet).
-- Pickup can use GPS; drop-off is typed text. There is no automatic fare calculation; the driver enters the fare.
+- Fares are estimated from area centre points, not road routes. Areas not in the list get no suggestion; the rider and driver negotiate.
 - Document photos are not uploaded; the admin checks originals in person before approving.
 - Women-only sign-up is a self-declaration plus admin oversight (accounts can be blocked). ID verification can be added later.
-- Push notifications are not set up yet; drivers must keep the app open to see requests.
+- Lock-screen push notifications need the free Expo project ID (see Notifications). Until then, alerts show only while the app is open.
 - OpenStreetMap's free tiles are fine for a pilot. At scale, switch to a paid or self-hosted tile provider.
 
 ## Testing the database rules
@@ -65,7 +78,7 @@ These are checked on the server (`supabase/schema.sql`), so a modified app canno
 `supabase/tests/` runs the schema against a plain local Postgres with a small Supabase shim and checks every rule above:
 
 ```bash
-createdb t && psql -d t -f supabase/tests/local-shim.sql -f supabase/schema.sql -f supabase/tests/rules-test.sql
+createdb t && psql -d t -f supabase/tests/local-shim.sql && sed "s/^create extension if not exists pg_net;//" supabase/schema.sql | psql -d t && psql -d t -f supabase/tests/rules-test.sql
 ```
 Each line marked `EXPECT ERROR` should print an error.
 

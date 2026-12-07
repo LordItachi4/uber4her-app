@@ -160,4 +160,36 @@ export const s = StyleSheet.create({
   checkRow: { flexDirection: 'row', gap: 10, alignItems: 'flex-start', marginVertical: 8 },
   box: { width: 22, height: 22, borderRadius: 6, borderWidth: 1.5, borderColor: colors.muted, alignItems: 'center', justifyContent: 'center', marginTop: 1 },
   row: { flexDirection: 'row', justifyContent: 'space-between', gap: 12, paddingVertical: 6 },
+  stepBtn: { width: 48, height: 48, borderRadius: 24, borderWidth: 1, borderColor: colors.line, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center' },
 });
+
+// Fare input with quick -/+ N$10 buttons, used for offers and counter-offers.
+export function FareStepper({ value, onChange, step = 10 }: { value: string; onChange: (v: string) => void; step?: number }) {
+  const n = Number(value) || 0;
+  const btn = (label: string, d: number) => (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`${d > 0 ? 'Add' : 'Subtract'} N$${Math.abs(d)}`}
+      onPress={() => onChange(String(Math.max(0, n + d)))}
+      style={({ pressed }) => [s.stepBtn, pressed && { opacity: 0.6 }]}
+    >
+      <Text style={{ fontSize: 18, fontWeight: '600', color: colors.accent }}>{label}</Text>
+    </Pressable>
+  );
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 12 }}>
+      {btn('−', -step)}
+      <View style={[s.input, { flex: 1, flexDirection: 'row', alignItems: 'center', paddingVertical: 6 }]}>
+        <Text style={{ fontSize: 22, fontWeight: '700', color: colors.ink }}>N$</Text>
+        <TextInput
+          value={value}
+          onChangeText={(t) => onChange(t.replace(/[^0-9]/g, ''))}
+          keyboardType="number-pad"
+          style={{ flex: 1, fontSize: 22, fontWeight: '700', color: colors.ink, paddingVertical: 4, marginLeft: 4 }}
+          accessibilityLabel="Fare in Namibian dollars"
+        />
+      </View>
+      {btn('+', step)}
+    </View>
+  );
+}

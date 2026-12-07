@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Switch, Text, View } from 'react-native';
-import { Button, Card, colors, Field, Note, Row, s, Screen } from '../../components/ui';
+import { Button, Card, colors, FareStepper, Field, Note, Row, s, Screen } from '../../components/ui';
+import { money } from '../../lib/fares';
 import { openLink, showDialog } from '../../lib/dialog';
 import { useAuth } from '../../lib/auth';
 import { mapsLink, watchPosition } from '../../lib/location';
 import { sos } from '../../lib/safety';
 import { errorText, supabase } from '../../lib/supabase';
-import { PASSENGER_LABEL, PAYMENT_LABEL, type Driver, type Profile, type Ride } from '../../lib/types';
+import { PASSENGER_LABEL, PAYMENT_LABEL, type Driver, type Profile, type Ride, type RideOffer } from '../../lib/types';
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const DOC_FIELDS: { key: keyof Driver; label: string; date?: boolean }[] = [
@@ -136,7 +137,7 @@ function OnDuty({ driver, me, onEditDocs, signOut }: { driver: Driver; me: Profi
   const [open, setOpen] = useState<Ride[]>([]);
   const [current, setCurrent] = useState<Ride | null>(null);
   const [rider, setRider] = useState<Profile | null>(null);
-  const [fare, setFare] = useState('');
+  const [myOffers, setMyOffers] = useState<RideOffer[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -149,6 +150,8 @@ function OnDuty({ driver, me, onEditDocs, signOut }: { driver: Driver; me: Profi
     const mine = rides.find((r) => r.driver_id === me.id) ?? null;
     setCurrent(mine);
     setOpen(rides.filter((r) => r.status === 'requested'));
+    const { data: offers } = await supabase.from('ride_offers').select('*').eq('driver_id', me.id).eq('status', 'pending');
+    setMyOffers((offers as RideOffer[]) ?? []);
     if (mine) {
       const { data: p } = await supabase.from('profiles').select('*').eq('id', mine.rider_id).maybeSingle();
       setRider(p as Profile | null);
@@ -160,11 +163,12 @@ function OnDuty({ driver, me, onEditDocs, signOut }: { driver: Driver; me: Profi
     const ch = supabase
       .channel('driver-rides')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'rides' }, () => load())
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'ride_offers', filter: `driver_id=eq.${me.id}` }, () => load())
       .subscribe();
     return () => {
       supabase.removeChannel(ch);
     };
-  }, [load]);
+  }, [load, me.id]);
 
   // Share live location while online (only while the app is open).
   useEffect(() => {
@@ -241,6 +245,7 @@ function OnDuty({ driver, me, onEditDocs, signOut }: { driver: Driver; me: Profi
           <Row label="Pickup" value={current.pickup_text} />
           <Row label="Drop-off" value={current.dropoff_text} />
           <Row label="Payment" value={PAYMENT_LABEL[current.payment_method]} />
+          <Row label="Agreed fare" value={money(current.fare)} />
           {current.notes ? <Row label="Notes" value={current.notes} /> : null}
           <Text style={[s.label, { marginTop: 10 }]}>Check these names at pickup. Only these people may ride:</Text>
           {current.passengers.map((p, i) => (
@@ -265,16 +270,10 @@ function OnDuty({ driver, me, onEditDocs, signOut }: { driver: Driver; me: Profi
           {current.status === 'in_progress' && (
             <>
               <Button title="Navigate to drop-off" kind="secondary" onPress={() => openLink(mapsLink(null, null, current.dropoff_text))} />
-              <Field label="Fare charged (N$)" value={fare} onChangeText={setFare} keyboardType="decimal-pad" />
               <Button
-                title="Complete trip"
+                title={`Complete trip · collect ${money(current.fare)}`}
                 busy={busy === 'adv'}
-                onPress={() => {
-                  const f = Number(fare);
-                  if (!fare || Number.isNaN(f)) return showDialog('Enter the fare first');
-                  act('adv', () => supabase.rpc('advance_ride', { ride: current.id, new_status: 'completed', final_fare: f }));
-                  setFare('');
-                }}
+                onPress={() => act('adv', () => supabase.rpc('advance_ride', { ride: current.id, new_status: 'completed' }))}
               />
             </>
           )}
@@ -287,15 +286,7 @@ function OnDuty({ driver, me, onEditDocs, signOut }: { driver: Driver; me: Profi
           <Text style={[s.label, { fontSize: 16, marginTop: 6 }]}>Ride requests</Text>
           {open.length === 0 && <Text style={s.p}>No requests right now. New ones appear here automatically.</Text>}
           {open.map((r) => (
-            <Card key={r.id}>
-              <Text style={{ fontWeight: '600', color: colors.ink }}>{r.pickup_text} → {r.dropoff_text}</Text>
-              <Text style={s.hint}>
-                {r.passengers.length} passenger{r.passengers.length > 1 ? 's' : ''}:{' '}
-                {r.passengers.map((p) => `${p.name} (${PASSENGER_LABEL[p.type].toLowerCase()})`).join(', ')}
-              </Text>
-              <Text style={s.hint}>{PAYMENT_LABEL[r.payment_method]}{r.notes ? ` · ${r.notes}` : ''}</Text>
-              <Button title="Accept" busy={busy === r.id} onPress={() => act(r.id, () => supabase.rpc('accept_ride', { ride: r.id }))} />
-            </Card>
+            <RequestCard key={r.id} ride={r} myOffer={myOffers.find((o) => o.ride_id === r.id)} onDone={load} />
           ))}
         </>
       ) : (
@@ -305,5 +296,77 @@ function OnDuty({ driver, me, onEditDocs, signOut }: { driver: Driver; me: Profi
       <Button title="Update my documents" kind="secondary" onPress={onEditDocs} style={{ marginTop: 20 }} />
       <Button title="Sign out" kind="secondary" onPress={signOut} />
     </Screen>
+  );
+}
+
+// One open request: accept at the rider's price, or send a counter-offer.
+function RequestCard({ ride, myOffer, onDone }: { ride: Ride; myOffer?: RideOffer; onDone: () => void }) {
+  const [counter, setCounter] = useState(String(Number(ride.offered_fare) + 10));
+  const [showCounter, setShowCounter] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
+
+  async function send(amount: number, key: string) {
+    setBusy(key);
+    const { error } = await supabase.rpc('make_offer', { ride: ride.id, amount });
+    setBusy(null);
+    if (error) showDialog('Could not send offer', errorText(error));
+    setShowCounter(false);
+    onDone();
+  }
+
+  async function withdraw() {
+    if (!myOffer) return;
+    setBusy('withdraw');
+    const { error } = await supabase.rpc('withdraw_offer', { offer: myOffer.id });
+    setBusy(null);
+    if (error) showDialog('Could not withdraw', errorText(error));
+    onDone();
+  }
+
+  return (
+    <Card style={myOffer ? { borderColor: colors.accent } : undefined}>
+      <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 12 }}>
+        <Text style={{ fontWeight: '600', color: colors.ink, flexShrink: 1 }}>
+          {ride.pickup_text} → {ride.dropoff_text}
+        </Text>
+        <View style={{ alignItems: 'flex-end' }}>
+          <Text style={{ fontSize: 22, fontWeight: '700', color: colors.ink }}>{money(ride.offered_fare)}</Text>
+          <Text style={[s.hint, { marginTop: 0 }]}>rider offers</Text>
+        </View>
+      </View>
+      <Text style={s.hint}>
+        {ride.passengers.length} passenger{ride.passengers.length > 1 ? 's' : ''}:{' '}
+        {ride.passengers.map((p) => `${p.name} (${PASSENGER_LABEL[p.type].toLowerCase()})`).join(', ')}
+      </Text>
+      <Text style={s.hint}>
+        {PAYMENT_LABEL[ride.payment_method]}
+        {ride.fare_estimate ? ` · suggested ${money(ride.fare_estimate)}` : ''}
+        {ride.notes ? ` · ${ride.notes}` : ''}
+      </Text>
+
+      {myOffer ? (
+        <>
+          <Note tone="info">
+            You offered {money(myOffer.amount)}. Waiting for the rider to choose.
+          </Note>
+          {Number(myOffer.amount) !== Number(ride.offered_fare) && (
+            <Button title={`Match her price, ${money(ride.offered_fare)}`} busy={busy === 'accept'} onPress={() => send(Number(ride.offered_fare), 'accept')} />
+          )}
+          <Button title="Withdraw my offer" kind="secondary" busy={busy === 'withdraw'} onPress={withdraw} />
+        </>
+      ) : showCounter ? (
+        <>
+          <Text style={[s.label, { marginTop: 10 }]}>Your price</Text>
+          <FareStepper value={counter} onChange={setCounter} />
+          <Button title={`Send offer of ${money(Number(counter) || 0)}`} busy={busy === 'counter'} disabled={!Number(counter)} onPress={() => send(Number(counter), 'counter')} />
+          <Button title="Back" kind="secondary" onPress={() => setShowCounter(false)} />
+        </>
+      ) : (
+        <>
+          <Button title={`Accept for ${money(ride.offered_fare)}`} busy={busy === 'accept'} onPress={() => send(Number(ride.offered_fare), 'accept')} />
+          <Button title="Offer a different price" kind="secondary" onPress={() => setShowCounter(true)} />
+        </>
+      )}
+    </Card>
   );
 }

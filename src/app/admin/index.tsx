@@ -123,7 +123,7 @@ export default function AdminHome() {
             <Row label="Driver" value={r.driver_id ? people[r.driver_id]?.full_name ?? '…' : '–'} />
             <Row label="Trip" value={`${r.pickup_text} → ${r.dropoff_text}`} />
             <Row label="Passengers" value={r.passengers.map((p) => `${p.name} (${PASSENGER_LABEL[p.type]})`).join(', ')} />
-            {r.fare != null && <Row label="Fare" value={`N$${r.fare}`} />}
+            <Row label="Fare" value={r.fare != null ? `N$${r.fare} agreed` : `N$${r.offered_fare} offered`} />
             {r.cancel_reason ? <Row label="Cancelled" value={`${r.cancelled_by}: ${r.cancel_reason}`} /> : null}
             {['requested', 'accepted', 'arrived', 'in_progress'].includes(r.status) && (
               <Button

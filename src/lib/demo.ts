@@ -2,13 +2,13 @@
 // (EXPO_PUBLIC_DEMO=1). It mirrors the main rules in supabase/schema.sql so the
 // preview behaves like the real app, but nothing is saved and nothing leaves the browser.
 import { MAP_CENTER } from './config';
-import type { Driver, Passenger, Profile, Ride } from './types';
+import type { Driver, Passenger, Profile, Ride, RideOffer } from './types';
 
 type Row = Record<string, any>;
-type Tables = { profiles: Profile[]; drivers: Driver[]; rides: Ride[]; incidents: Row[] };
-type Listener = { table: string; event: string; id?: string; cb: (p: { eventType: string; new: Row }) => void };
+type Tables = { profiles: Profile[]; drivers: Driver[]; rides: Ride[]; ride_offers: RideOffer[]; incidents: Row[]; push_tokens: Row[] };
+type Listener = { table: string; event: string; col?: string; val?: string; cb: (p: { eventType: string; new: Row }) => void };
 
-const IDS = { anna: 'u-anna', maria: 'u-maria', selma: 'u-selma', admin: 'u-admin', ndapewa: 'u-ndapewa' };
+const IDS = { anna: 'u-anna', maria: 'u-maria', hilma: 'u-hilma', selma: 'u-selma', admin: 'u-admin', ndapewa: 'u-ndapewa' };
 export const DEMO_ACCOUNTS = [
   { label: 'Rider (Anna)', email: 'anna@demo' },
   { label: 'Driver (Maria)', email: 'maria@demo' },
@@ -33,6 +33,7 @@ const db: Tables = {
     { id: IDS.anna, full_name: 'Anna Shikongo', phone: '+264 81 000 0001', role: 'rider', blocked: false },
     { id: IDS.ndapewa, full_name: 'Ndapewa Haufiku', phone: '+264 81 000 0005', role: 'rider', blocked: false },
     { id: IDS.maria, full_name: 'Maria Nghipandulwa', phone: '+264 81 000 0002', role: 'driver', blocked: false },
+    { id: IDS.hilma, full_name: 'Hilma Nambahu', phone: '+264 81 000 0006', role: 'driver', blocked: false },
     { id: IDS.selma, full_name: 'Selma Iipumbu', phone: '+264 81 000 0003', role: 'driver', blocked: false },
     { id: IDS.admin, full_name: 'Admin', phone: '+264 81 000 0004', role: 'admin', blocked: false },
   ],
@@ -44,6 +45,12 @@ const db: Tables = {
       lat: MAP_CENTER.lat + 0.012, lng: MAP_CENTER.lng - 0.015, location_at: ago(1),
     },
     {
+      id: IDS.hilma, car_make: 'Honda Fit', car_colour: 'Blue', plate: 'N 5102 W', permit_number: 'PPT-57340',
+      permit_expiry: inYears(1), prdp_expiry: inYears(1), roadworthy_expiry: inYears(1), insurance_expiry: inYears(1),
+      police_clearance_date: `${today.getFullYear()}-05-20`, status: 'approved', admin_note: null, is_online: true,
+      lat: MAP_CENTER.lat - 0.02, lng: MAP_CENTER.lng - 0.02, location_at: ago(2),
+    },
+    {
       id: IDS.selma, car_make: 'VW Polo Vivo', car_colour: 'Silver', plate: 'N 7730 W', permit_number: 'PPT-60114',
       permit_expiry: inYears(1), prdp_expiry: inYears(1), roadworthy_expiry: inYears(1), insurance_expiry: inYears(1),
       police_clearance_date: `${today.getFullYear()}-09-01`, status: 'pending', admin_note: null, is_online: false,
@@ -52,21 +59,25 @@ const db: Tables = {
   ],
   rides: [
     {
-      id: 'r-past', code: 'K7Q2ZD', rider_id: IDS.anna, driver_id: IDS.maria, pickup_text: 'Maerua Mall',
-      pickup_lat: null, pickup_lng: null, dropoff_text: 'Klein Windhoek', scheduled_at: null, payment_method: 'cash',
+      id: 'r-past', code: 'K7Q2ZD', rider_id: IDS.anna, driver_id: IDS.maria, pickup_area: 'Maerua Mall', pickup_text: 'Maerua Mall',
+      pickup_lat: -22.59, pickup_lng: 17.09, dropoff_area: 'Klein Windhoek', dropoff_text: 'Klein Windhoek', dropoff_lat: -22.565, dropoff_lng: 17.1,
+      fare_estimate: 70, offered_fare: 70, scheduled_at: null, payment_method: 'cash',
       passengers: [{ name: 'Anna Shikongo', type: 'woman' }], trusted_contact_name: null, trusted_contact_phone: null,
       notes: null, status: 'completed', cancelled_by: null, cancel_reason: null, fare: 70, created_at: ago(60 * 26),
     },
     {
-      id: 'r-open', code: 'B4M9XT', rider_id: IDS.ndapewa, driver_id: null, pickup_text: 'Grove Mall, Kleine Kuppe',
-      pickup_lat: MAP_CENTER.lat - 0.04, pickup_lng: MAP_CENTER.lng + 0.01, dropoff_text: 'Olympia, Schanzen Rd',
+      id: 'r-open', code: 'B4M9XT', rider_id: IDS.ndapewa, driver_id: null, pickup_area: 'Grove Mall / Kleine Kuppe',
+      pickup_text: 'Grove Mall / Kleine Kuppe', pickup_lat: -22.615, pickup_lng: 17.085, dropoff_area: 'Olympia',
+      dropoff_text: 'Schanzen Rd, Olympia', dropoff_lat: -22.595, dropoff_lng: 17.095, fare_estimate: 60, offered_fare: 55,
       scheduled_at: null, payment_method: 'ewallet',
       passengers: [{ name: 'Ndapewa Haufiku', type: 'woman' }, { name: 'Tangi Haufiku', type: 'boy' }],
       trusted_contact_name: null, trusted_contact_phone: null, notes: 'Two shopping bags', status: 'requested',
       cancelled_by: null, cancel_reason: null, fare: null, created_at: ago(3),
     },
   ],
+  ride_offers: [],
   incidents: [],
+  push_tokens: [],
 };
 
 let me: string | null = null;
@@ -83,8 +94,9 @@ function err(message: string) {
   return { data: null, error: { message } };
 }
 function emit(table: keyof Tables, eventType: 'INSERT' | 'UPDATE', row: Row) {
+  if (!me || !visible(table).some((r) => r.id === row.id)) return;
   for (const l of listeners)
-    if (l.table === table && (l.event === '*' || l.event === eventType) && (!l.id || l.id === row.id))
+    if (l.table === table && (l.event === '*' || l.event === eventType) && (!l.col || String(row[l.col]) === l.val))
       setTimeout(() => l.cb({ eventType, new: { ...row } }), 0);
 }
 
@@ -104,11 +116,15 @@ function visible(table: keyof Tables): Row[] {
   if (role === 'admin') return db[table] as Row[];
   if (table === 'rides')
     return db.rides.filter((r) => r.rider_id === me || r.driver_id === me || (r.status === 'requested' && eligible(me)));
+  const offeredToMe = (driverId: string) =>
+    db.ride_offers.some((o) => o.driver_id === driverId && db.rides.some((r) => r.id === o.ride_id && r.rider_id === me && r.status === 'requested'));
+  if (table === 'ride_offers')
+    return db.ride_offers.filter((o) => o.driver_id === me || db.rides.some((r) => r.id === o.ride_id && r.rider_id === me));
   if (table === 'drivers')
-    return db.drivers.filter((d) => d.id === me || db.rides.some((r) => r.driver_id === d.id && r.rider_id === me));
+    return db.drivers.filter((d) => d.id === me || offeredToMe(d.id) || db.rides.some((r) => r.driver_id === d.id && r.rider_id === me));
   if (table === 'profiles')
     return db.profiles.filter(
-      (p) => p.id === me || db.rides.some((r) => (r.rider_id === p.id && (r.driver_id === me || (r.status === 'requested' && eligible(me)))) || (r.driver_id === p.id && r.rider_id === me)),
+      (p) => p.id === me || db.rides.some((r) => (r.rider_id === p.id && (r.driver_id === me || (r.status === 'requested' && eligible(me)))) || (r.driver_id === p.id && r.rider_id === me)) || offeredToMe(p.id),
     );
   return db.incidents.filter((i) => i.reporter_id === me);
 }
@@ -152,11 +168,16 @@ class Query implements PromiseLike<any> {
           const p = profileOf(me);
           if (r.rider_id !== me || p?.role !== 'rider') return err('new row violates row-level security policy for table "rides"');
           if (!passengersOk(r.passengers)) return err('Passengers must include at least one woman, all named, at most 4.');
+          if (!(r.offered_fare > 0)) return err('Offer a fare');
           Object.assign(r, { id: uid(), code: code(), status: 'requested', driver_id: null, fare: null, cancelled_by: null, cancel_reason: null, created_at: new Date().toISOString() });
-          setTimeout(() => autoDriver(r.id), 4000);
+          setTimeout(() => demoOffers(r.id), 3000);
         } else if (t === 'drivers') {
           if (r.id !== me) return err('Not allowed');
           Object.assign(r, { status: 'pending', is_online: false, admin_note: null, lat: null, lng: null, location_at: null });
+        } else if (t === 'ride_offers') {
+          return err('new row violates row-level security policy for table "ride_offers"');
+        } else if (t === 'push_tokens') {
+          r.user_id = me;
         } else if (t === 'incidents') {
           Object.assign(r, { id: uid(), resolved: false, created_at: new Date().toISOString(), reporter_id: me });
         }
@@ -207,20 +228,79 @@ function rideUpdate(r: Ride, patch: Partial<Ride>) {
   return { data: { ...r }, error: null };
 }
 
+const busy = (driverId: string | null) => db.rides.some((x) => x.driver_id === driverId && ['accepted', 'arrived', 'in_progress'].includes(x.status));
+
+function offerUpsert(rideId: string, driverId: string, amount: number) {
+  let o = db.ride_offers.find((x) => x.ride_id === rideId && x.driver_id === driverId);
+  if (o) {
+    Object.assign(o, { amount, status: 'pending' });
+    emit('ride_offers', 'UPDATE', o);
+  } else {
+    o = { id: uid(), ride_id: rideId, driver_id: driverId, amount, status: 'pending', created_at: new Date().toISOString() };
+    db.ride_offers.push(o);
+    emit('ride_offers', 'INSERT', o);
+  }
+  return o;
+}
+
+function choose(o: RideOffer) {
+  const r = db.rides.find((x) => x.id === o.ride_id)!;
+  for (const x of db.ride_offers.filter((x) => x.ride_id === r.id && x.status === 'pending')) {
+    x.status = x.id === o.id ? 'chosen' : 'declined';
+    emit('ride_offers', 'UPDATE', x);
+  }
+  for (const x of db.ride_offers.filter((x) => x.driver_id === o.driver_id && x.status === 'pending')) {
+    x.status = 'withdrawn';
+    emit('ride_offers', 'UPDATE', x);
+  }
+  return rideUpdate(r, { driver_id: o.driver_id, fare: o.amount, status: 'accepted' });
+}
+
 function rpc(name: string, args: Row) {
+  if (name === 'withdraw_offer' || name === 'choose_offer') {
+    const o = db.ride_offers.find((x) => x.id === args.offer && x.status === 'pending');
+    if (!o) return err('This offer is no longer available');
+    if (name === 'withdraw_offer') {
+      if (o.driver_id !== me) return err('Offer not found');
+      o.status = 'withdrawn';
+      emit('ride_offers', 'UPDATE', o);
+      return { data: { ...o }, error: null };
+    }
+    const r = db.rides.find((x) => x.id === o.ride_id && x.rider_id === me && x.status === 'requested');
+    if (!r) return err('Ride not found or no longer open');
+    if (busy(o.driver_id)) return err('That driver is no longer available. Please pick another offer.');
+    const res = choose(o);
+    if (profileOf(me)?.role === 'rider') driveToPickup(r.id);
+    return res;
+  }
   const r = db.rides.find((x) => x.id === args.ride);
   if (!r) return err('Ride not found');
-  if (name === 'accept_ride') {
+  if (name === 'make_offer') {
     if (!eligible(me)) return err('Your account is not approved or a document has expired');
-    if (db.rides.some((x) => x.driver_id === me && ['accepted', 'arrived', 'in_progress'].includes(x.status))) return err('Finish your current ride first');
+    if (busy(me)) return err('Finish your current ride first');
     if (r.status !== 'requested') return err('This ride was already taken or cancelled');
-    return rideUpdate(r, { driver_id: me, status: 'accepted' });
+    const amount = Number(args.amount);
+    if (!(amount > 0 && amount <= 5000)) return err('Enter a fare between N$1 and N$5000');
+    const o = offerUpsert(r.id, me!, amount);
+    // In the preview, the sample rider answers: she takes an offer at or below her price, or up to N$20 more.
+    if (r.rider_id !== me && amount <= r.offered_fare + 20) setTimeout(() => o.status === 'pending' && r.status === 'requested' && choose(o), 3000);
+    return { data: { ...o }, error: null };
+  }
+  if (name === 'change_offer') {
+    const amount = Number(args.amount);
+    if (!(amount > 0 && amount <= 5000)) return err('Enter a fare between N$1 and N$5000');
+    if (r.rider_id !== me || r.status !== 'requested') return err('You can change the fare only while looking for a driver');
+    const res = rideUpdate(r, { offered_fare: amount });
+    // Demo drivers who countered above the new price come down to it.
+    for (const o of db.ride_offers.filter((x) => x.ride_id === r.id && x.status === 'pending' && x.amount > amount))
+      setTimeout(() => r.status === 'requested' && offerUpsert(r.id, o.driver_id, Math.max(amount, o.amount - 10)), 2000);
+    return res;
   }
   if (name === 'advance_ride') {
     if (r.driver_id !== me) return err('Not your ride');
     const ok = (r.status === 'accepted' && args.new_status === 'arrived') || (r.status === 'arrived' && args.new_status === 'in_progress') || (r.status === 'in_progress' && args.new_status === 'completed');
     if (!ok) return err(`Cannot go from ${r.status} to ${args.new_status}`);
-    return rideUpdate(r, { status: args.new_status, fare: args.final_fare ?? r.fare });
+    return rideUpdate(r, { status: args.new_status, fare: r.fare ?? args.final_fare ?? null });
   }
   if (name === 'cancel_ride') {
     if (['completed', 'cancelled'].includes(r.status)) return err('Ride already finished');
@@ -232,14 +312,23 @@ function rpc(name: string, args: Row) {
   return err(`Unknown action ${name}`);
 }
 
-// So a rider trying the preview alone sees a full trip: Maria accepts and drives to the pickup.
-function autoDriver(rideId: string) {
+// So a rider trying the preview alone sees the negotiation: two sample drivers respond,
+// one at her price and one with a counter-offer.
+function demoOffers(rideId: string) {
   const r = db.rides.find((x) => x.id === rideId);
-  const d = db.drivers.find((x) => x.id === IDS.maria)!;
   if (!r || r.status !== 'requested' || profileOf(me)?.role !== 'rider') return;
-  if (db.rides.some((x) => x.driver_id === d.id && ['accepted', 'arrived', 'in_progress'].includes(x.status))) return;
+  if (!busy(IDS.maria)) offerUpsert(r.id, IDS.maria, r.offered_fare);
+  setTimeout(() => {
+    if (r.status === 'requested' && !busy(IDS.hilma)) offerUpsert(r.id, IDS.hilma, r.offered_fare + 20);
+  }, 2500);
+}
+
+// After she picks an offer, the chosen sample driver drives to the pickup on the map.
+function driveToPickup(rideId: string) {
+  const r = db.rides.find((x) => x.id === rideId);
+  const d = db.drivers.find((x) => x.id === r?.driver_id);
+  if (!r || !d) return;
   if (r.pickup_lat == null) Object.assign(r, { pickup_lat: MAP_CENTER.lat - 0.006, pickup_lng: MAP_CENTER.lng + 0.004 });
-  rideUpdate(r, { driver_id: d.id, status: 'accepted' });
   const timer = setInterval(() => {
     if (r.status !== 'accepted' || d.lat == null || d.lng == null) return clearInterval(timer);
     const dl = r.pickup_lat! - d.lat, dg = r.pickup_lng! - d.lng;
@@ -295,8 +384,8 @@ export const demoClient = {
     const mine: Listener[] = [];
     const ch = {
       on: (_kind: string, opts: { event: string; table: string; filter?: string }, cb: Listener['cb']) => {
-        const id = opts.filter?.startsWith('id=eq.') ? opts.filter.slice(6) : undefined;
-        mine.push({ table: opts.table, event: opts.event, id, cb });
+        const m = opts.filter?.match(/^(\w+)=eq\.(.+)$/);
+        mine.push({ table: opts.table, event: opts.event, col: m?.[1], val: m?.[2], cb });
         return ch;
       },
       subscribe: () => {

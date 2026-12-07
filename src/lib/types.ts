@@ -30,10 +30,14 @@ export type Ride = {
   code: string;
   rider_id: string;
   driver_id: string | null;
+  pickup_area: string | null;
   pickup_text: string;
   pickup_lat: number | null;
   pickup_lng: number | null;
+  dropoff_area: string | null;
   dropoff_text: string;
+  dropoff_lat: number | null;
+  dropoff_lng: number | null;
   scheduled_at: string | null;
   payment_method: PaymentMethod;
   passengers: Passenger[];
@@ -43,7 +47,18 @@ export type Ride = {
   status: RideStatus;
   cancelled_by: 'rider' | 'driver' | 'admin' | null;
   cancel_reason: string | null;
+  fare_estimate: number | null;
+  offered_fare: number;
   fare: number | null;
+  created_at: string;
+};
+
+export type RideOffer = {
+  id: string;
+  ride_id: string;
+  driver_id: string;
+  amount: number;
+  status: 'pending' | 'chosen' | 'declined' | 'withdrawn';
   created_at: string;
 };
 
@@ -57,7 +72,7 @@ export const PASSENGER_LABEL: Record<PassengerType, string> = {
 export const PAYMENT_LABEL: Record<PaymentMethod, string> = { cash: 'Cash', eft: 'EFT', ewallet: 'eWallet' };
 
 export const STATUS_LABEL: Record<RideStatus, string> = {
-  requested: 'Looking for a driver',
+  requested: 'Waiting for offers',
   accepted: 'Driver on the way',
   arrived: 'Driver has arrived',
   in_progress: 'On the trip',

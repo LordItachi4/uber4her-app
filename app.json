@@ -42,6 +42,12 @@
         {
           "locationWhenInUsePermission": "We use your location to set your pickup and, for drivers, to show riders where you are."
         }
+      ],
+      [
+        "expo-notifications",
+        {
+          "color": "#7a2e8e"
+        }
       ]
     ]
   }
