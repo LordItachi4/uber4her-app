@@ -2,6 +2,7 @@
 // (EXPO_PUBLIC_DEMO=1). It mirrors the main rules in supabase/schema.sql so the
 // preview behaves like the real app, but nothing is saved and nothing leaves the browser.
 import { MAP_CENTER } from './config';
+import { estimateFare, minimumOffer } from './fares';
 import type { Driver, Passenger, Profile, Rating, Ride, RideOffer } from './types';
 
 type Row = Record<string, any>;
@@ -174,6 +175,14 @@ class Query implements PromiseLike<any> {
           if (r.rider_id !== me || p?.role !== 'rider') return err('new row violates row-level security policy for table "rides"');
           if (!passengersOk(r.passengers)) return err('Passengers must include at least one woman, all named, at most 4.');
           if (!(r.offered_fare > 0)) return err('Offer a fare');
+          // Like the server: work out the suggested fare here and enforce the 70% minimum.
+          const est = estimateFare(
+            r.pickup_lat != null ? { lat: r.pickup_lat, lng: r.pickup_lng } : null,
+            r.dropoff_lat != null ? { lat: r.dropoff_lat, lng: r.dropoff_lng } : null,
+          );
+          r.fare_estimate = est?.fare ?? null;
+          if (r.offered_fare < minimumOffer(r.fare_estimate))
+            return err(`The lowest offer for this trip is N$${minimumOffer(r.fare_estimate)} (70% of the suggested N$${r.fare_estimate})`);
           Object.assign(r, { id: uid(), code: code(), status: 'requested', driver_id: null, fare: null, cancelled_by: null, cancel_reason: null, created_at: new Date().toISOString() });
           setTimeout(() => demoOffers(r.id), 3000);
         } else if (t === 'drivers') {
@@ -295,6 +304,8 @@ function rpc(name: string, args: Row) {
     const amount = Number(args.amount);
     if (!(amount > 0 && amount <= 5000)) return err('Enter a fare between N$1 and N$5000');
     if (r.rider_id !== me || r.status !== 'requested') return err('You can change the fare only while looking for a driver');
+    if (amount < minimumOffer(r.fare_estimate))
+      return err(`The lowest offer for this trip is N$${minimumOffer(r.fare_estimate)} (70% of the suggested N$${r.fare_estimate})`);
     const res = rideUpdate(r, { offered_fare: amount });
     // Demo drivers who countered above the new price come down to it.
     for (const o of db.ride_offers.filter((x) => x.ride_id === r.id && x.status === 'pending' && x.amount > amount))

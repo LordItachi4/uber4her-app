@@ -164,14 +164,15 @@ export const s = StyleSheet.create({
 });
 
 // Fare input with quick -/+ N$10 buttons, used for offers and counter-offers.
-export function FareStepper({ value, onChange, step = 10 }: { value: string; onChange: (v: string) => void; step?: number }) {
+export function FareStepper({ value, onChange, step = 10, min = 0 }: { value: string; onChange: (v: string) => void; step?: number; min?: number }) {
   const n = Number(value) || 0;
   const btn = (label: string, d: number) => (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={`${d > 0 ? 'Add' : 'Subtract'} N$${Math.abs(d)}`}
-      onPress={() => onChange(String(Math.max(0, n + d)))}
-      style={({ pressed }) => [s.stepBtn, pressed && { opacity: 0.6 }]}
+      onPress={() => onChange(String(Math.max(min, n + d)))}
+      disabled={d < 0 && n <= min}
+      style={({ pressed }) => [s.stepBtn, (pressed || (d < 0 && n <= min)) && { opacity: 0.4 }]}
     >
       <Text style={{ fontSize: 18, fontWeight: '600', color: colors.accent }}>{label}</Text>
     </Pressable>

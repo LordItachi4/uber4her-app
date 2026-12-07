@@ -12,7 +12,7 @@ Everything runs on free tiers: Supabase (database, login, live updates), OpenStr
 ## Fares and negotiation
 
 1. The rider picks her pickup and drop-off areas. The app suggests a fare from the distance (`src/lib/fares.ts`: N$25 + N$9 per km, minimum N$50, rounded up to N$5; change the numbers there).
-2. She offers any price, starting from the suggestion.
+2. She offers a price, starting from the suggestion. The lowest allowed is 70% of the suggested fare (N$70 on a N$100 trip); the server checks this too.
 3. Online drivers see the request and either accept her price or send a counter-offer. She can raise or lower her offer while she waits.
 4. She sees every offer with the driver's name, car and plate, and picks one. That driver gets the ride at that price. The other offers lapse.
 5. The agreed fare is fixed. The driver collects it at the end (cash, EFT or eWallet).
@@ -54,7 +54,7 @@ These are checked on the server (`supabase/schema.sql`), so a modified app canno
 ## Setup (about 30 minutes, free)
 
 1. **Create a Supabase project** at supabase.com (free plan). Pick the region closest to Namibia (e.g. Frankfurt or Cape Town if offered).
-2. In Supabase, open **SQL Editor > New query**, paste all of `supabase/schema.sql`, and press **Run**. Then do the same with each file in `supabase/migrations/` in number order (e.g. `002_ratings_payments.sql`).
+2. In Supabase, open **SQL Editor > New query**, paste all of `supabase/schema.sql`, and press **Run**. Then do the same with each file in `supabase/migrations/` in number order (`002_ratings_payments.sql`, then `003_minimum_offer.sql`).
 3. In **Project Settings > API**, copy the Project URL and the `anon` public key. Copy `.env.example` to `.env` and paste them in.
 4. Install and run:
    ```bash

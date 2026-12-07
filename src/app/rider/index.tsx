@@ -5,7 +5,7 @@ import { Button, Card, Check, Choice, colors, FareStepper, Field, Note, Row, s, 
 import { useAuth } from '../../lib/auth';
 import { LiveMap, type MapPin } from '../../components/LiveMap';
 import { PlacePicker } from '../../components/PlacePicker';
-import { estimateFare, money } from '../../lib/fares';
+import { estimateFare, minimumOffer, money } from '../../lib/fares';
 import { nearestArea, type Place } from '../../lib/places';
 import { errorText, supabase } from '../../lib/supabase';
 import {
@@ -56,6 +56,7 @@ export default function RiderHome() {
   const estimate = estimateFare(from, to);
   // Start her offer at the suggested fare until she changes it herself.
   const suggested = estimate?.fare;
+  const lowest = minimumOffer(suggested);
   useEffect(() => {
     if (!offerTouched) setOffer(suggested ? String(suggested) : '');
   }, [suggested, offerTouched]);
@@ -71,6 +72,7 @@ export default function RiderHome() {
     const offered = Number(offer);
     if (!offered || offered < 1) return setErr('Enter the fare you offer in N$.');
     if (offered > 5000) return setErr('That fare is too high. Please check the amount.');
+    if (offered < lowest) return setErr(`The lowest offer for this trip is ${money(lowest)} (70% of the suggested ${money(estimate?.fare)}).`);
     if (!agree) return setErr('Please tick the box about listed passengers.');
 
     setBusy(true);
@@ -128,10 +130,10 @@ export default function RiderHome() {
         <Field label="Drop-off directions (optional)" value={dropoff} onChangeText={setDropoff} placeholder="House number, entrance…" />
         {(from || to) && <LiveMap pins={tripPins(from, to)} height={220} />}
         <Text style={s.label}>Your offer</Text>
-        <FareStepper value={offer} onChange={(v) => { setOffer(v); setOfferTouched(true); }} />
+        <FareStepper value={offer} min={lowest} onChange={(v) => { setOffer(v); setOfferTouched(true); }} />
         <Text style={[s.hint, { marginTop: -6, marginBottom: 12 }]}>
           {estimate
-            ? `Suggested fare for about ${estimate.km} km: ${money(estimate.fare)}. Offer what you think is fair. Drivers accept or counter, and you choose.`
+            ? `Suggested fare for about ${estimate.km} km: ${money(estimate.fare)}. You can offer from ${money(lowest)} up. Drivers accept or counter, and you choose.`
             : 'Choose a pickup and drop-off to see a suggested fare. Drivers accept your offer or counter, and you choose.'}
         </Text>
         <Text style={s.label}>When</Text>

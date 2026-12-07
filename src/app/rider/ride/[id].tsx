@@ -5,7 +5,7 @@ import { LiveMap, type MapPin } from '../../../components/LiveMap';
 import { Button, Card, colors, FareStepper, Note, Row, s, Screen } from '../../../components/ui';
 import { RateBox, RatingBadge } from '../../../components/Stars';
 import { ADMIN_WHATSAPP } from '../../../lib/config';
-import { money } from '../../../lib/fares';
+import { minimumOffer, money } from '../../../lib/fares';
 import { openLink, showDialog } from '../../../lib/dialog';
 import { useAuth } from '../../../lib/auth';
 import { shareTrip, sos, tripText } from '../../../lib/safety';
@@ -142,6 +142,8 @@ export default function RideScreen() {
   async function changeOffer() {
     const amount = Number(newOffer);
     if (!amount) return;
+    const lowest = minimumOffer(ride!.fare_estimate);
+    if (amount < lowest) return showDialog('Offer too low', `The lowest offer for this trip is ${money(lowest)}.`);
     setOfferBusy('change');
     const { error } = await supabase.rpc('change_offer', { ride: ride!.id, amount });
     setOfferBusy(null);
@@ -181,10 +183,10 @@ export default function RideScreen() {
           <Card title={`Your offer: ${money(ride.offered_fare)}`}>
             <Text style={s.hint}>
               Nearby drivers can accept your price or offer a different one. Pick the offer you like.
-              {ride.fare_estimate ? ` Suggested fare: ${money(ride.fare_estimate)}.` : ''}
+              {ride.fare_estimate ? ` Suggested fare: ${money(ride.fare_estimate)}; lowest offer ${money(minimumOffer(ride.fare_estimate))}.` : ''}
             </Text>
             <Text style={[s.label, { marginTop: 12 }]}>Change your offer</Text>
-            <FareStepper value={newOffer || String(ride.offered_fare)} onChange={setNewOffer} />
+            <FareStepper value={newOffer || String(ride.offered_fare)} min={minimumOffer(ride.fare_estimate)} onChange={setNewOffer} />
             <Button
               title="Update offer"
               kind="secondary"
