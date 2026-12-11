@@ -72,7 +72,7 @@ export function PlacePicker({
         style={[s.input, { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }]}
       >
         <View style={{ flexShrink: 1 }}>
-          <Text style={{ fontSize: 16, color: value ? colors.ink : '#a39cab' }} numberOfLines={1}>
+          <Text style={{ fontSize: 16, color: value ? colors.ink : '#9aa19c' }} numberOfLines={1}>
             {value ? value.name : 'Search a street or landmark'}
           </Text>
           {value?.detail ? (
@@ -105,7 +105,7 @@ export function PlacePicker({
               <TextInput
                 style={[s.input, { marginBottom: 10 }]}
                 placeholder="e.g. Sam Nujoma Dr, Maerua Mall, Katutura Hospital"
-                placeholderTextColor="#a39cab"
+                placeholderTextColor="#9aa19c"
                 value={q}
                 onChangeText={setQ}
                 autoFocus

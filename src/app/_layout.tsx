@@ -13,7 +13,7 @@ export default function RootLayout() {
   return (
     <SafeAreaProvider>
       <AuthProvider>
-        <StatusBar style="dark" />
+        <StatusBar style="light" />
         {DEMO && (
           <View style={{ backgroundColor: colors.accent, paddingVertical: 6, paddingHorizontal: 12 }}>
             <Text style={{ color: '#fff', fontSize: 13, textAlign: 'center' }}>Preview with sample data. Nothing is saved.</Text>
@@ -21,8 +21,9 @@ export default function RootLayout() {
         )}
         <Stack
           screenOptions={{
-            headerTintColor: colors.accent,
-            headerTitleStyle: { color: colors.ink },
+            headerStyle: { backgroundColor: colors.charcoal },
+            headerTintColor: '#ffffff',
+            headerTitleStyle: { color: '#ffffff' },
             contentStyle: { backgroundColor: colors.bg },
           }}
         >

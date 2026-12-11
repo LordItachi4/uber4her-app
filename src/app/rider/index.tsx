@@ -133,7 +133,7 @@ export default function RiderHome() {
       <Card title="Where to?">
         <PlacePicker label="Pickup" value={from} onChange={setFrom} allowGps pinColor={colors.ok} />
         <Field label="Pickup directions (optional)" value={pickup} onChangeText={setPickup} placeholder="House number, gate colour, entrance…" />
-        <PlacePicker label="Drop-off" value={to} onChange={setTo} pinColor={colors.accent} />
+        <PlacePicker label="Drop-off" value={to} onChange={setTo} pinColor={colors.charcoal} />
         <Field label="Drop-off directions (optional)" value={dropoff} onChangeText={setDropoff} placeholder="House number, entrance…" />
         {(from || to) && <LiveMap pins={tripPins(from, to)} height={220} />}
         {quote ? <FareBreakdown quote={quote} /> : null}
@@ -229,6 +229,6 @@ function place(p: Place, extra: string) {
 function tripPins(from: Place | null, to: Place | null): MapPin[] {
   const pins: MapPin[] = [];
   if (from) pins.push({ id: 'from', lat: from.lat, lng: from.lng, label: 'Pickup', color: '#1d7a46' });
-  if (to) pins.push({ id: 'to', lat: to.lat, lng: to.lng, label: 'Drop-off', color: '#7a2e8e' });
+  if (to) pins.push({ id: 'to', lat: to.lat, lng: to.lng, label: 'Drop-off', color: '#36454f' });
   return pins;
 }

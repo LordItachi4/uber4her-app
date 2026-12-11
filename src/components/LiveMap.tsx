@@ -31,7 +31,7 @@ window.setPins=function(list,fit){
   list.forEach(function(p){
     seen[p.id]=1;
     if(pins[p.id]){pins[p.id].setLatLng([p.lat,p.lng]);pins[p.id].setTooltipContent(p.label);}
-    else{pins[p.id]=L.circleMarker([p.lat,p.lng],{radius:9,color:'#fff',weight:3,fillColor:p.color||'#7a2e8e',fillOpacity:1}).addTo(map).bindTooltip(p.label,{permanent:true,direction:'top',offset:[0,-8]});}
+    else{pins[p.id]=L.circleMarker([p.lat,p.lng],{radius:9,color:'#fff',weight:3,fillColor:p.color||'#36454f',fillOpacity:1}).addTo(map).bindTooltip(p.label,{permanent:true,direction:'top',offset:[0,-8]});}
   });
   Object.keys(pins).forEach(function(k){if(!seen[k]){map.removeLayer(pins[k]);delete pins[k];}});
   if(!fit)return;

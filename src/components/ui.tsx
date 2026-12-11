@@ -13,13 +13,15 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 export const colors = {
-  ink: '#1f1a24',
-  muted: '#6b6375',
-  line: '#e4dde9',
-  bg: '#faf7fc',
+  // Brand: forest green and charcoal.
+  ink: '#2b3035', // charcoal text
+  charcoal: '#36454f', // header and dark surfaces
+  muted: '#5f676e',
+  line: '#dde3de',
+  bg: '#f4f6f3',
   card: '#ffffff',
-  accent: '#7a2e8e',
-  accentSoft: '#f3e8f6',
+  accent: '#1f6b3a', // forest green (buttons, links, highlights)
+  accentSoft: '#e5f0e7',
   danger: '#b00020',
   warnBg: '#fff4e0',
   warn: '#8a4b00',
@@ -53,7 +55,7 @@ export function Field({ label, hint, ...props }: TextInputProps & { label: strin
   return (
     <View style={{ marginBottom: 12 }}>
       <Text style={s.label}>{label}</Text>
-      <TextInput placeholderTextColor="#a39cab" style={s.input} accessibilityLabel={label} {...props} />
+      <TextInput placeholderTextColor="#9aa19c" style={s.input} accessibilityLabel={label} {...props} />
       {hint ? <Text style={s.hint}>{hint}</Text> : null}
     </View>
   );

@@ -33,7 +33,7 @@ export function DialogHost() {
   if (!d) return null;
   return (
     <Modal transparent animationType="fade" onRequestClose={() => setD(null)}>
-      <View style={{ flex: 1, backgroundColor: 'rgba(20,10,25,0.45)', justifyContent: 'center', padding: 24 }}>
+      <View style={{ flex: 1, backgroundColor: 'rgba(25,30,34,0.5)', justifyContent: 'center', padding: 24 }}>
         <View style={{ backgroundColor: '#fff', borderRadius: 14, padding: 20, maxWidth: 420, width: '100%', alignSelf: 'center' }}>
           <Text style={{ fontSize: 18, fontWeight: '700', color: colors.ink, marginBottom: 6 }}>{d.title}</Text>
           {d.message ? <Text style={{ color: colors.muted, marginBottom: 12, lineHeight: 21 }}>{d.message}</Text> : null}

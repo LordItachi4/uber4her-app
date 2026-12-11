@@ -18,7 +18,7 @@ export function FareBreakdown({ quote, title = 'Price for this trip' }: { quote:
   const known = quote.adjustments != null;
   return (
     <View
-      style={{ borderWidth: 1, borderColor: colors.line, borderRadius: 12, padding: 12, marginBottom: 12, backgroundColor: '#faf7fb' }}
+      style={{ borderWidth: 1, borderColor: colors.line, borderRadius: 12, padding: 12, marginBottom: 12, backgroundColor: '#f3f7f3' }}
       accessibilityLabel={`${title}: recommended ${money(quote.recommended)}, lowest offer ${money(quote.minimum)}`}
     >
       <Text style={[s.label, { marginBottom: 6 }]}>{title}</Text>

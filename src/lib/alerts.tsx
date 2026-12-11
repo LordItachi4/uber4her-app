@@ -124,7 +124,7 @@ export function AlertsHost() {
         }}
       >
         <Text style={{ color: '#fff', fontWeight: '700', fontSize: 15 }}>{current.title}</Text>
-        {current.body ? <Text style={{ color: '#e9e1ee', marginTop: 2 }}>{current.body}</Text> : null}
+        {current.body ? <Text style={{ color: '#dde3de', marginTop: 2 }}>{current.body}</Text> : null}
       </Pressable>
     </Animated.View>
   );
