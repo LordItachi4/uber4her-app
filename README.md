@@ -32,8 +32,11 @@ Every driver takes a selfie with the front camera when she applies (on phones th
 ## Android app builds
 
 `.github/workflows/android-build.yml` asks Expo's build service for an installable `.apk` on every push to `main`
-(profile `preview` in `eas.json`). It needs the repo secret `EXPO_TOKEN`, the Expo project ID in `app.json`,
-and the Supabase URL and anon key in `eas.json`. The finished build appears on expo.dev with an install link.
+(profile `preview` in `eas.json`; run it by hand with `production` for a Google Play bundle). It needs four GitHub
+repository secrets: `EXPO_TOKEN`, `EAS_PROJECT_ID`, `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_ANON_KEY`.
+`scripts/ci-prepare-build.mjs` checks them (and refuses a service_role key) and fills them in for the build, so no code
+changes are needed. Step-by-step for a non-developer: [docs/ANDROID-SETUP.md](docs/ANDROID-SETUP.md).
+The Android package name is still `com.placeholder.womenrides`; change it in `app.json` before the first Google Play upload (it cannot change afterwards).
 
 ## Notifications
 
@@ -51,17 +54,18 @@ After a change, rebuild it with `node scripts/build-preview.mjs` and republish `
 These are checked on the server (`supabase/schema.sql`), so a modified app cannot get around them.
 
 - Every booking needs at least one adult woman. Men and boys can ride only if the booker listed them by name. Maximum 4 passengers.
-- Drivers cannot approve themselves. An admin can approve only when the permit, PrDP, roadworthy and insurance are in date.
+- Drivers cannot approve themselves. An admin can approve only when the permit, PrDP, roadworthy, insurance and driver's licence are in date, the police clearance is under 6 months old, the driver is at least 21 (from her ID number) and she has a selfie. Who approved her is recorded, and every status change is kept in `driver_reviews`.
+- One account per Namibian ID number and per number plate.
 - A driver can go online or accept rides only while approved and every document is in date. When a document expires, she is blocked automatically.
-- Changing any document or the plate sends the driver back to review.
+- Changing any document, the plate, her ID number, licence or selfie sends the driver back to review.
 - Drivers can refuse a ride before the trip starts ("Passenger not on booking" or "I feel unsafe"). The reason is logged.
 - Riders see only their own rides. Drivers see open requests and their own rides. Nobody can make themselves admin from the app.
 
 ## Setup (about 30 minutes, free)
 
 1. **Create a Supabase project** at supabase.com (free plan). Pick the region closest to Namibia (e.g. Frankfurt or Cape Town if offered).
-2. In Supabase, open **SQL Editor > New query**, paste all of `supabase/schema.sql`, and press **Run**. Then do the same with each file in `supabase/migrations/` in number order (`002_ratings_payments.sql`, `003_minimum_offer.sql`, `004_pricing_engine.sql`, then `005_driver_selfies.sql`). Migration 005 creates a private Storage bucket, `driver-selfies`, for driver photos.
-3. In **Project Settings > API**, copy the Project URL and the `anon` public key. Copy `.env.example` to `.env` and paste them in.
+2. In Supabase, open **SQL Editor > New query**, paste all of `supabase/setup-all.sql`, and press **Run**. That one file is `schema.sql` plus every migration in order (regenerate it with `node scripts/build-setup-sql.mjs` after changing SQL). On an existing project, run only the migrations you have not run yet. Migration 005 creates a private Storage bucket, `driver-selfies`, for driver photos.
+3. In **Project Settings > API**, copy the Project URL and the `anon` public (or publishable) key. Copy `.env.example` to `.env` and paste them in.
 4. Install and run:
    ```bash
    npm install
@@ -86,8 +90,8 @@ These are checked on the server (`supabase/schema.sql`), so a modified app canno
 
 - Drivers share location only while the app is open (no background tracking yet).
 - Fares are estimated from area centre points, not road routes. Areas not in the list get no suggestion; the rider and driver negotiate.
-- Document photos are not uploaded; the admin checks originals in person before approving.
-- Women-only sign-up is a self-declaration plus admin oversight (accounts can be blocked). ID verification can be added later.
+- Document photos (other than the selfie) are not uploaded; the admin checks originals in person before approving.
+- Women-only sign-up for riders is a self-declaration plus admin oversight (accounts can be blocked). Drivers are checked in person against their ID and selfie.
 - Lock-screen push notifications need the free Expo project ID (see Notifications). Until then, alerts show only while the app is open.
 - OpenStreetMap's free tiles are fine for a pilot. At scale, switch to a paid or self-hosted tile provider.
 
@@ -98,7 +102,7 @@ These are checked on the server (`supabase/schema.sql`), so a modified app canno
 ```bash
 createdb t && psql -d t -f supabase/tests/local-shim.sql && sed "s/^create extension if not exists pg_net;//" supabase/schema.sql | psql -d t && psql -d t -f supabase/tests/rules-test.sql
 ```
-Each line marked `EXPECT ERROR` should print an error. `rules-test.sql` covers the base schema only (run it before the migrations); after loading the migrations, run `ratings-test.sql`, `minimum-offer-test.sql` (before 004), `pricing-engine-test.sql`, and `selfie-test.sql` (load `storage-shim.sql` before 005).
+Each line marked `EXPECT ERROR` should print an error. `rules-test.sql` covers the base schema only (run it before the migrations); after loading the migrations, run `ratings-test.sql`, `minimum-offer-test.sql` (before 004), then on a fresh database with everything loaded (`storage-shim.sql` before 005) `pricing-engine-test.sql`, `selfie-test.sql` and `driver-checks-test.sql`, one per database.
 
 The pricing engine and negotiation rules also have app-side tests: `npm test`.
 

@@ -9,6 +9,7 @@ import { canDriverAccept, driverFloor, validateCounter } from '../../pricing/neg
 import { usePricingConfig } from '../../pricing/useQuote';
 import { DriverPhoto } from '../../components/DriverPhoto';
 import { takeSelfie, uploadSelfie } from '../../lib/selfie';
+import { ageOn, CLEARANCE_MAX_MONTHS, clearanceTooOld, idBirthDate, MIN_DRIVER_AGE } from '../../lib/driverChecks';
 import { openLink, showDialog } from '../../lib/dialog';
 import { useAuth } from '../../lib/auth';
 import { mapsLink, watchPosition } from '../../lib/location';
@@ -18,6 +19,8 @@ import { PASSENGER_LABEL, PAYMENT_LABEL, type Driver, type Profile, type Rating,
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const DOC_FIELDS: { key: keyof Driver; label: string; date?: boolean }[] = [
+  { key: 'id_number', label: 'Namibian ID number (11 digits)' },
+  { key: 'licence_expiry', label: "Driver's licence expiry (YYYY-MM-DD)", date: true },
   { key: 'car_make', label: 'Car make and model' },
   { key: 'car_colour', label: 'Car colour' },
   { key: 'plate', label: 'Number plate' },
@@ -112,6 +115,11 @@ function Application({ existing, onDone }: { existing: Driver | null; onDone: ()
       if (!v) return setErr(`Please fill in: ${f.label}`);
       if (f.date && !DATE.test(v)) return setErr(`${f.label}: use the format 2027-03-31`);
     }
+    const born = idBirthDate(form.id_number?.trim());
+    if (!born) return setErr('Check your ID number: it should be the 11 digits on your Namibian ID card.');
+    if (ageOn(born) < MIN_DRIVER_AGE) return setErr(`Drivers must be at least ${MIN_DRIVER_AGE}.`);
+    if (clearanceTooOld(form.police_clearance_date.trim()))
+      return setErr(`Your police clearance must be less than ${CLEARANCE_MAX_MONTHS} months old. Please get a new one first.`);
     const today = new Date().toISOString().slice(0, 10);
     const expired = DOC_FIELDS.filter((f) => f.date && f.key !== 'police_clearance_date' && form[f.key] < today);
     if (expired.length) return setErr(`Expired: ${expired.map((f) => f.label.split(' (')[0]).join(', ')}. Renew before applying.`);
@@ -162,7 +170,7 @@ function Application({ existing, onDone }: { existing: Driver | null; onDone: ()
             value={form[f.key]}
             onChangeText={(t) => setForm({ ...form, [f.key]: t })}
             autoCapitalize={f.key === 'plate' ? 'characters' : 'sentences'}
-            keyboardType={f.date ? 'numbers-and-punctuation' : 'default'}
+            keyboardType={f.date ? 'numbers-and-punctuation' : f.key === 'id_number' ? 'number-pad' : 'default'}
             placeholder={f.date ? '2027-03-31' : undefined}
           />
         ))}
@@ -283,8 +291,8 @@ function OnDuty({ driver, me, onEditDocs, signOut }: { driver: Driver; me: Profi
     .filter((r) => myOffers.find((o) => o.ride_id === r.id)?.status !== 'rejected')
     .sort((a, b) => away(a) - away(b));
 
-  const expiringSoon = (['permit_expiry', 'prdp_expiry', 'roadworthy_expiry', 'insurance_expiry'] as const).filter(
-    (k) => new Date(driver[k]).getTime() - Date.now() < 30 * 864e5,
+  const expiringSoon = (['permit_expiry', 'prdp_expiry', 'roadworthy_expiry', 'insurance_expiry', 'licence_expiry'] as const).filter(
+    (k) => driver[k] && new Date(driver[k]!).getTime() - Date.now() < 30 * 864e5,
   );
 
   return (

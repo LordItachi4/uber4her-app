@@ -7,6 +7,7 @@ import { errorText, supabase } from '../../lib/supabase';
 import { RatingBadge } from '../../components/Stars';
 import { PricingAdmin } from '../../components/PricingAdmin';
 import { DriverPhoto } from '../../components/DriverPhoto';
+import { ageOn, approvalProblems, clearanceTooOld, idBirthDate } from '../../lib/driverChecks';
 import { PASSENGER_LABEL, STATUS_LABEL, type Driver, type Profile, type Ride } from '../../lib/types';
 
 type Incident = {
@@ -162,6 +163,7 @@ function DriverCard({ driver: d, person, onChange }: { driver: Driver; person?: 
   const [busy, setBusy] = useState(false);
   const today = new Date().toISOString().slice(0, 10);
   const expired = (v: string) => v < today;
+  const problems = approvalProblems(d);
   const dateRow = (label: string, v: string) => (
     <Row label={label} value={<Text style={{ color: expired(v) ? colors.danger : colors.ink }}>{v}{expired(v) ? ' (expired)' : ''}</Text>} />
   );
@@ -188,22 +190,27 @@ function DriverCard({ driver: d, person, onChange }: { driver: Driver; person?: 
       </View>
       {person && <Row label="Phone" value={person.phone} />}
       {person && <Row label="Rating" value={<RatingBadge avg={person.rating_avg} count={person.rating_count} />} />}
+      <Row label="ID number" value={d.id_number ? `${d.id_number}${idBirthDate(d.id_number) ? ` (age ${ageOn(idBirthDate(d.id_number)!)})` : ''}` : 'Not given'} />
+      {d.licence_expiry ? dateRow("Driver's licence expiry", d.licence_expiry) : <Row label="Driver's licence expiry" value="Not given" />}
       <Row label="Car" value={`${d.car_colour} ${d.car_make}, ${d.plate}`} />
       <Row label="Permit no." value={d.permit_number} />
       {dateRow('Permit expiry', d.permit_expiry)}
       {dateRow('PrDP expiry', d.prdp_expiry)}
       {dateRow('Roadworthy expiry', d.roadworthy_expiry)}
       {dateRow('Insurance expiry', d.insurance_expiry)}
-      <Row label="Police clearance" value={d.police_clearance_date} />
+      <Row
+        label="Police clearance"
+        value={<Text style={{ color: clearanceTooOld(d.police_clearance_date) ? colors.danger : colors.ink }}>{d.police_clearance_date}{clearanceTooOld(d.police_clearance_date) ? ' (over 6 months)' : ''}</Text>}
+      />
       {d.status === 'pending' && (
-        <Note>Approve only after you have seen the original permit, PrDP, roadworthy, insurance, ID and police clearance, and the selfie matches her ID.</Note>
+        <Note>Meet her before approving. Check the original ID card (number and face match the selfie), driver's licence, permit, PrDP, roadworthy, insurance and police clearance. Call one reference.</Note>
       )}
       <Field label="Note to driver (optional)" value={note} onChangeText={setNote} />
       {d.status !== 'approved' &&
-        (d.selfie_path ? (
+        (problems.length === 0 ? (
           <Button title="Approve" busy={busy} onPress={() => setStatus('approved')} />
         ) : (
-          <Note tone="error">She needs to upload a selfie before you can approve her.</Note>
+          <Note tone="error">Cannot approve yet: {problems.join('; ')}.</Note>
         ))}
       {d.status !== 'suspended' && <Button title="Suspend" kind="secondary" busy={busy} onPress={() => setStatus('suspended')} />}
       {d.status === 'suspended' && <Button title="Move back to review" kind="secondary" busy={busy} onPress={() => setStatus('pending')} />}

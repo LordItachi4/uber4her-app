@@ -5,6 +5,7 @@
 import { MAP_CENTER } from './config';
 import { DEFAULT_PRICING, quoteTrip, roundUp, validatePricingConfig, driverEarnings, type PricingConfig } from '../pricing/engine';
 import { canDriverAccept, driverFloor, validateCounter, validatePassengerOffer } from '../pricing/negotiation';
+import { approvalProblems, normalPlate } from './driverChecks';
 import type { Driver, FareChangeRequest, NegotiationEvent, Passenger, Profile, Rating, Ride, RideOffer } from './types';
 
 type Row = Record<string, any>;
@@ -71,19 +72,19 @@ const db: Tables = {
       id: IDS.maria, car_make: 'Toyota Corolla', car_colour: 'White', plate: 'N 2481 W', permit_number: 'PPT-55821',
       permit_expiry: inYears(1), prdp_expiry: inYears(2), roadworthy_expiry: inYears(1), insurance_expiry: inYears(1),
       police_clearance_date: `${today.getFullYear()}-02-14`, status: 'approved', admin_note: null, is_online: true,
-      lat: MAP_CENTER.lat + 0.012, lng: MAP_CENTER.lng - 0.015, location_at: ago(1), selfie_path: 'u-maria/selfie-sample.svg', selfie_at: ago(60 * 24 * 40),
+      lat: MAP_CENTER.lat + 0.012, lng: MAP_CENTER.lng - 0.015, location_at: ago(1), selfie_path: 'u-maria/selfie-sample.svg', selfie_at: ago(60 * 24 * 40), id_number: '88042300512', licence_expiry: inYears(3),
     },
     {
       id: IDS.hilma, car_make: 'Honda Fit', car_colour: 'Blue', plate: 'N 5102 W', permit_number: 'PPT-57340',
       permit_expiry: inYears(1), prdp_expiry: inYears(1), roadworthy_expiry: inYears(1), insurance_expiry: inYears(1),
       police_clearance_date: `${today.getFullYear()}-05-20`, status: 'approved', admin_note: null, is_online: true,
-      lat: MAP_CENTER.lat - 0.02, lng: MAP_CENTER.lng - 0.02, location_at: ago(2), selfie_path: 'u-hilma/selfie-sample.svg', selfie_at: ago(60 * 24 * 20),
+      lat: MAP_CENTER.lat - 0.02, lng: MAP_CENTER.lng - 0.02, location_at: ago(2), selfie_path: 'u-hilma/selfie-sample.svg', selfie_at: ago(60 * 24 * 20), id_number: '93111500231', licence_expiry: inYears(2),
     },
     {
       id: IDS.selma, car_make: 'VW Polo Vivo', car_colour: 'Silver', plate: 'N 7730 W', permit_number: 'PPT-60114',
       permit_expiry: inYears(1), prdp_expiry: inYears(1), roadworthy_expiry: inYears(1), insurance_expiry: inYears(1),
-      police_clearance_date: `${today.getFullYear()}-09-01`, status: 'pending', admin_note: null, is_online: false,
-      lat: null, lng: null, location_at: null,
+      police_clearance_date: ago(60 * 24 * 90).slice(0, 10), status: 'pending', admin_note: null, is_online: false,
+      lat: null, lng: null, location_at: null, id_number: '96070800419', licence_expiry: inYears(4),
     },
   ],
   rides: [
@@ -166,7 +167,7 @@ const today10 = () => new Date().toISOString().slice(0, 10);
 function eligible(id: string | null) {
   const d = db.drivers.find((x) => x.id === id);
   const t = today10();
-  return !!d && d.status === 'approved' && d.permit_expiry >= t && d.prdp_expiry >= t && d.roadworthy_expiry >= t && d.insurance_expiry >= t;
+  return !!d && d.status === 'approved' && d.permit_expiry >= t && d.prdp_expiry >= t && d.roadworthy_expiry >= t && d.insurance_expiry >= t && (d.licence_expiry ?? '') >= t;
 }
 function passengersOk(p: Passenger[]) {
   return Array.isArray(p) && p.length >= 1 && p.length <= 4 && p.some((x) => x.type === 'woman') && p.every((x) => x.name?.trim());
@@ -256,6 +257,9 @@ class Query implements PromiseLike<any> {
         } else if (t === 'drivers') {
           if (r.id !== me) return err('Not allowed');
           if (r.selfie_path != null && !String(r.selfie_path).startsWith(`${me}/`)) return err('Upload your selfie from the app');
+          if (r.id_number != null && !/^\d{11}$/.test(r.id_number)) return err('new row for relation "drivers" violates check constraint "drivers_id_number_check"');
+          if (db.drivers.some((x) => x.id_number && x.id_number === r.id_number)) return err('An account with this ID number already exists.');
+          if (db.drivers.some((x) => normalPlate(x.plate) === normalPlate(r.plate))) return err('This number plate is already registered.');
           Object.assign(r, { status: 'pending', is_online: false, admin_note: null, lat: null, lng: null, location_at: null, selfie_at: r.selfie_path ? new Date().toISOString() : null });
         } else if (['ride_offers', 'ratings', 'pricing_config', 'pricing_config_history', 'fare_quotes', 'negotiation_events', 'fare_change_requests'].includes(t)) {
           return err('new row violates row-level security policy for table "ride_offers"');
@@ -278,15 +282,20 @@ class Query implements PromiseLike<any> {
         if (t === 'drivers') {
           if (!isAdmin && r.id !== me) continue;
           if (!isAdmin && 'status' in patch) return err('Only an admin can change driver approval');
-          const docKeys = ['permit_number', 'permit_expiry', 'prdp_expiry', 'roadworthy_expiry', 'insurance_expiry', 'police_clearance_date', 'plate'];
+          const docKeys = ['permit_number', 'permit_expiry', 'prdp_expiry', 'roadworthy_expiry', 'insurance_expiry', 'police_clearance_date', 'plate', 'id_number', 'licence_expiry'];
+          if (!isAdmin && 'id_number' in patch && db.drivers.some((x) => x.id !== r.id && x.id_number === patch.id_number)) return err('An account with this ID number already exists.');
+          if (!isAdmin && 'plate' in patch && db.drivers.some((x) => x.id !== r.id && normalPlate(x.plate) === normalPlate(patch.plate))) return err('This number plate is already registered.');
           if (!isAdmin && docKeys.some((k) => k in patch && patch[k] !== r[k])) Object.assign(patch, { status: 'pending', is_online: false });
           if (!isAdmin && 'selfie_path' in patch && patch.selfie_path !== r.selfie_path) {
             if (!patch.selfie_path || !String(patch.selfie_path).startsWith(`${me}/`)) return err('Upload your selfie from the app');
             Object.assign(patch, { status: 'pending', is_online: false, selfie_at: new Date().toISOString() });
           }
           if (!isAdmin && patch.is_online && !eligible(r.id)) return err('You can go online only once approved and with valid documents');
-          if (isAdmin && patch.status === 'approved' && r.status !== 'approved' && !(patch.selfie_path ?? r.selfie_path))
-            return err('Cannot approve: the driver has not uploaded a selfie');
+          if (isAdmin && patch.status === 'approved' && r.status !== 'approved') {
+            const problems = approvalProblems({ ...r, ...patch });
+            if (problems.length) return err(`Cannot approve: ${problems[0].toLowerCase()}`);
+            patch.approved_by = me;
+          }
           if (isAdmin && patch.status === 'approved') {
             const t0 = today10();
             if ([r.permit_expiry, r.prdp_expiry, r.roadworthy_expiry, r.insurance_expiry].some((d) => d < t0))

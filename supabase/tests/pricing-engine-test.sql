@@ -1,4 +1,4 @@
--- Tests for 004_pricing_engine.sql. Run on a database with schema.sql + 002 + 003 + 004 (see README).
+-- Tests for 004_pricing_engine.sql. Run on a database with schema.sql and all migrations (see README).
 \set ON_ERROR_STOP 0
 grant all on all tables in schema public to authenticated;
 grant all on all sequences in schema public to authenticated;
@@ -20,9 +20,12 @@ insert into auth.users values
  ('00000000-0000-0000-0000-00000000000c','driver@x','{"full_name":"Driver C","phone":"3","role":"driver"}'),
  ('00000000-0000-0000-0000-00000000000e','driver2@x','{"full_name":"Driver E","phone":"5","role":"driver"}');
 update profiles set role = 'admin' where id = '00000000-0000-0000-0000-00000000000a';
-insert into drivers (id,car_make,car_colour,plate,permit_number,permit_expiry,prdp_expiry,roadworthy_expiry,insurance_expiry,police_clearance_date,status,is_online,min_fare) values
- ('00000000-0000-0000-0000-00000000000c','Corolla','White','N 1 W','P','2030-01-01','2030-01-01','2030-01-01','2030-01-01','2026-01-01','approved',true,null),
- ('00000000-0000-0000-0000-00000000000e','Polo','Red','N 2 W','P2','2030-01-01','2030-01-01','2030-01-01','2030-01-01','2026-01-01','approved',true,120);
+-- Test setup rows: skip the approval triggers (selfie, ID and clearance checks are tested elsewhere).
+set session_replication_role = replica;
+insert into drivers (id,car_make,car_colour,plate,permit_number,permit_expiry,prdp_expiry,roadworthy_expiry,insurance_expiry,police_clearance_date,status,is_online,min_fare,licence_expiry) values
+ ('00000000-0000-0000-0000-00000000000c','Corolla','White','N 1 W','P','2030-01-01','2030-01-01','2030-01-01','2030-01-01','2026-01-01','approved',true,null,'2030-01-01'),
+ ('00000000-0000-0000-0000-00000000000e','Polo','Red','N 2 W','P2','2030-01-01','2030-01-01','2030-01-01','2030-01-01','2026-01-01','approved',true,120,'2030-01-01');
+set session_replication_role = origin;
 
 set role authenticated;
 \echo '=== Admin changes pricing live; non-admin cannot ==='

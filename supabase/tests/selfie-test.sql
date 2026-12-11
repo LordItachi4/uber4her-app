@@ -1,4 +1,4 @@
--- Tests for 005_driver_selfies.sql. Run after schema.sql, 002-005 and storage-shim.sql (before 005).
+-- Tests for 005_driver_selfies.sql. Run after schema.sql and all migrations, with storage-shim.sql loaded before 005.
 \set ON_ERROR_STOP 0
 grant all on all tables in schema public to authenticated;
 grant execute on all functions in schema public to authenticated;
@@ -18,8 +18,8 @@ insert into storage.objects (bucket_id, name) values ('driver-selfies', '0000000
 \echo 'EXPECT ERROR: selfie path outside her folder'
 insert into drivers (id,car_make,car_colour,plate,permit_number,permit_expiry,prdp_expiry,roadworthy_expiry,insurance_expiry,police_clearance_date,selfie_path)
 values ('00000000-0000-0000-0000-0000000000c1','Corolla','White','N 1 W','P','2030-01-01','2030-01-01','2030-01-01','2030-01-01','2026-01-01','someone/else.jpg');
-insert into drivers (id,car_make,car_colour,plate,permit_number,permit_expiry,prdp_expiry,roadworthy_expiry,insurance_expiry,police_clearance_date)
-values ('00000000-0000-0000-0000-0000000000c1','Corolla','White','N 1 W','P','2030-01-01','2030-01-01','2030-01-01','2030-01-01','2026-01-01');
+insert into drivers (id,car_make,car_colour,plate,permit_number,permit_expiry,prdp_expiry,roadworthy_expiry,insurance_expiry,police_clearance_date,id_number,licence_expiry)
+values ('00000000-0000-0000-0000-0000000000c1','Corolla','White','N 1 W','P','2030-01-01','2030-01-01','2030-01-01','2030-01-01',current_date - 30,'85020200456','2030-01-01');
 
 \echo '=== Admin cannot approve without a selfie ==='
 set request.uid = '00000000-0000-0000-0000-0000000000a1';

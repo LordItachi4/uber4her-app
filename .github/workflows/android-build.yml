@@ -1,6 +1,12 @@
-# Builds an installable Android app (.apk) on Expo's free build service whenever main changes.
-# Needs the repo secret EXPO_TOKEN (expo.dev > Account settings > Access tokens).
-# The finished app appears on expo.dev under the project's Builds, with an install link and QR code.
+# Builds an installable Android app (.apk) on Expo's free build service.
+# Runs when the app changes on main, or by hand (Actions > Android app build > Run workflow).
+#
+# Needs four repository secrets (GitHub > Settings > Secrets and variables > Actions):
+#   EXPO_TOKEN                     expo.dev > Account settings > Access tokens
+#   EAS_PROJECT_ID                 expo.dev > your project > Project ID
+#   EXPO_PUBLIC_SUPABASE_URL       Supabase > Project Settings > API > Project URL
+#   EXPO_PUBLIC_SUPABASE_ANON_KEY  Supabase > Project Settings > API Keys > anon / publishable key
+# See docs/ANDROID-SETUP.md. The finished app appears on expo.dev under Builds, with an install link and QR code.
 name: Android app build
 
 on:
@@ -8,36 +14,62 @@ on:
     branches: [main]
     paths: ['src/**', 'app.json', 'app.config.js', 'eas.json', 'package.json', 'assets/**']
   workflow_dispatch:
+    inputs:
+      profile:
+        description: 'preview = APK to install and test; production = bundle for Google Play'
+        default: preview
+        type: choice
+        options: [preview, production]
 
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - name: Check for Expo token
-        id: token
+      - name: Check secrets
+        id: secrets
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+          EAS_PROJECT_ID: ${{ secrets.EAS_PROJECT_ID }}
+          SUPABASE_URL: ${{ secrets.EXPO_PUBLIC_SUPABASE_URL }}
+          SUPABASE_KEY: ${{ secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY }}
         run: |
-          if [ -z "$EXPO_TOKEN" ]; then
-            echo "EXPO_TOKEN secret not set yet; skipping build."
+          missing=""
+          [ -z "$EXPO_TOKEN" ] && missing="$missing EXPO_TOKEN"
+          [ -z "$EAS_PROJECT_ID" ] && missing="$missing EAS_PROJECT_ID"
+          [ -z "$SUPABASE_URL" ] && missing="$missing EXPO_PUBLIC_SUPABASE_URL"
+          [ -z "$SUPABASE_KEY" ] && missing="$missing EXPO_PUBLIC_SUPABASE_ANON_KEY"
+          if [ -n "$missing" ]; then
+            echo "::notice::Android build skipped. Missing secrets:$missing (see docs/ANDROID-SETUP.md)"
             echo "ok=false" >> "$GITHUB_OUTPUT"
           else
             echo "ok=true" >> "$GITHUB_OUTPUT"
           fi
       - uses: actions/checkout@v4
-        if: steps.token.outputs.ok == 'true'
+        if: steps.secrets.outputs.ok == 'true'
       - uses: actions/setup-node@v4
-        if: steps.token.outputs.ok == 'true'
+        if: steps.secrets.outputs.ok == 'true'
         with:
           node-version: 22
           cache: npm
       - uses: expo/expo-github-action@v8
-        if: steps.token.outputs.ok == 'true'
+        if: steps.secrets.outputs.ok == 'true'
         with:
           eas-version: latest
           token: ${{ secrets.EXPO_TOKEN }}
       - run: npm ci
-        if: steps.token.outputs.ok == 'true'
+        if: steps.secrets.outputs.ok == 'true'
+      - run: npm test
+        if: steps.secrets.outputs.ok == 'true'
+      - name: Fill in build settings from secrets
+        if: steps.secrets.outputs.ok == 'true'
+        env:
+          EAS_PROJECT_ID: ${{ secrets.EAS_PROJECT_ID }}
+          EXPO_PUBLIC_SUPABASE_URL: ${{ secrets.EXPO_PUBLIC_SUPABASE_URL }}
+          EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY }}
+        run: |
+          node scripts/ci-prepare-build.mjs
+          # Commit locally only (never pushed) so the build uploads these settings.
+          git -c user.name=ci -c user.email=ci@localhost commit -q -am "CI: build settings"
       - name: Start Android build on Expo
-        if: steps.token.outputs.ok == 'true'
-        run: eas build --platform android --profile preview --non-interactive --no-wait
+        if: steps.secrets.outputs.ok == 'true'
+        run: eas build --platform android --profile "${{ inputs.profile || 'preview' }}" --non-interactive --no-wait

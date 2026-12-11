@@ -34,6 +34,9 @@ export type Driver = {
   min_fare?: number | null; // her own lowest fare (never below the platform minimum)
   selfie_path?: string | null; // private storage path of her selfie
   selfie_at?: string | null;
+  id_number?: string | null; // Namibian ID, 11 digits
+  licence_expiry?: string | null; // driver's licence card
+  approved_by?: string | null;
 };
 
 export type Ride = {
