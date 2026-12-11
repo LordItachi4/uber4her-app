@@ -32,6 +32,8 @@ export type Driver = {
   lng: number | null;
   location_at: string | null;
   min_fare?: number | null; // her own lowest fare (never below the platform minimum)
+  selfie_path?: string | null; // private storage path of her selfie
+  selfie_at?: string | null;
 };
 
 export type Ride = {

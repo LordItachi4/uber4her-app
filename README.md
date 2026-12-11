@@ -19,6 +19,10 @@ Full details: [docs/PRICING.md](docs/PRICING.md).
 4. She sees all offers, cheapest first, and accepts one. The fare is then locked; it changes only if both agree. Every step is kept in the price history.
 5. Admins set every price and rule in **Admin > Pricing**. Changes apply right away, with no app update.
 
+## Driver selfies
+
+Every driver takes a selfie with the front camera when she applies (on phones the gallery is not offered, so it is a fresh photo). Admins compare it with her ID and permit and cannot approve her without one. Riders see it on each offer and on the trip screen, so they can check who is picking them up. Photos are in a private bucket: only the driver, admins and riders she is offering to or driving can open them, through links that expire after an hour. A new selfie sends her back for review.
+
 ## Ratings and payments
 
 - After each trip the rider rates the driver and the driver rates the rider (1 to 5 stars, optional comment). Averages show on offers and requests.
@@ -56,7 +60,7 @@ These are checked on the server (`supabase/schema.sql`), so a modified app canno
 ## Setup (about 30 minutes, free)
 
 1. **Create a Supabase project** at supabase.com (free plan). Pick the region closest to Namibia (e.g. Frankfurt or Cape Town if offered).
-2. In Supabase, open **SQL Editor > New query**, paste all of `supabase/schema.sql`, and press **Run**. Then do the same with each file in `supabase/migrations/` in number order (`002_ratings_payments.sql`, `003_minimum_offer.sql`, then `004_pricing_engine.sql`).
+2. In Supabase, open **SQL Editor > New query**, paste all of `supabase/schema.sql`, and press **Run**. Then do the same with each file in `supabase/migrations/` in number order (`002_ratings_payments.sql`, `003_minimum_offer.sql`, `004_pricing_engine.sql`, then `005_driver_selfies.sql`). Migration 005 creates a private Storage bucket, `driver-selfies`, for driver photos.
 3. In **Project Settings > API**, copy the Project URL and the `anon` public key. Copy `.env.example` to `.env` and paste them in.
 4. Install and run:
    ```bash
@@ -94,7 +98,7 @@ These are checked on the server (`supabase/schema.sql`), so a modified app canno
 ```bash
 createdb t && psql -d t -f supabase/tests/local-shim.sql && sed "s/^create extension if not exists pg_net;//" supabase/schema.sql | psql -d t && psql -d t -f supabase/tests/rules-test.sql
 ```
-Each line marked `EXPECT ERROR` should print an error. `rules-test.sql` covers the base schema only (run it before the migrations); after loading the migrations, run `ratings-test.sql`, `minimum-offer-test.sql` (before 004) and `pricing-engine-test.sql`.
+Each line marked `EXPECT ERROR` should print an error. `rules-test.sql` covers the base schema only (run it before the migrations); after loading the migrations, run `ratings-test.sql`, `minimum-offer-test.sql` (before 004), `pricing-engine-test.sql`, and `selfie-test.sql` (load `storage-shim.sql` before 005).
 
 The pricing engine and negotiation rules also have app-side tests: `npm test`.
 

@@ -7,6 +7,8 @@ import { FareChangeBox, NegotiationHistory } from '../../components/Negotiation'
 import { driverEarnings, type PricingConfig } from '../../pricing/engine';
 import { canDriverAccept, driverFloor, validateCounter } from '../../pricing/negotiation';
 import { usePricingConfig } from '../../pricing/useQuote';
+import { DriverPhoto } from '../../components/DriverPhoto';
+import { takeSelfie, uploadSelfie } from '../../lib/selfie';
 import { openLink, showDialog } from '../../lib/dialog';
 import { useAuth } from '../../lib/auth';
 import { mapsLink, watchPosition } from '../../lib/location';
@@ -90,9 +92,21 @@ function Application({ existing, onDone }: { existing: Driver | null; onDone: ()
   );
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
+  const [selfie, setSelfie] = useState<string | null>(null); // new photo, not yet uploaded
+
+  async function snap() {
+    setErr('');
+    try {
+      const uri = await takeSelfie();
+      if (uri) setSelfie(uri);
+    } catch (e) {
+      setErr(errorText(e));
+    }
+  }
 
   async function submit() {
     setErr('');
+    if (!selfie && !existing?.selfie_path) return setErr('Please take a selfie. Riders use it to check who is picking them up.');
     for (const f of DOC_FIELDS) {
       const v = form[f.key]?.trim();
       if (!v) return setErr(`Please fill in: ${f.label}`);
@@ -103,7 +117,15 @@ function Application({ existing, onDone }: { existing: Driver | null; onDone: ()
     if (expired.length) return setErr(`Expired: ${expired.map((f) => f.label.split(' (')[0]).join(', ')}. Renew before applying.`);
 
     setBusy(true);
-    const row = Object.fromEntries(DOC_FIELDS.map((f) => [f.key, form[f.key].trim()]));
+    const row: Record<string, string> = Object.fromEntries(DOC_FIELDS.map((f) => [f.key, form[f.key].trim()]));
+    if (selfie) {
+      try {
+        row.selfie_path = await uploadSelfie(profile!.id, selfie);
+      } catch (e) {
+        setBusy(false);
+        return setErr(`Could not upload your selfie: ${errorText(e)}`);
+      }
+    }
     const { error } = existing
       ? await supabase.from('drivers').update(row).eq('id', profile!.id)
       : await supabase.from('drivers').insert({ id: profile!.id, ...row });
@@ -119,7 +141,20 @@ function Application({ existing, onDone }: { existing: Driver | null; onDone: ()
         Only drivers with a valid passenger transport permit can drive with us. Changing any document sends your account back for a
         check.
       </Text>
-      <Card>
+      <Card title="Your selfie">
+        <View style={{ flexDirection: 'row', gap: 14, alignItems: 'center' }}>
+          <DriverPhoto uri={selfie} path={existing?.selfie_path} name={profile?.full_name} size={88} />
+          <View style={{ flex: 1 }}>
+            <Text style={s.hint}>
+              Face the camera in good light, no sunglasses, hat or mask. The team compares it with your permit, and riders see it
+              when you offer them a ride.
+            </Text>
+          </View>
+        </View>
+        <Button title={selfie || existing?.selfie_path ? 'Take a new selfie' : 'Take a selfie'} kind={selfie || existing?.selfie_path ? 'secondary' : 'primary'} onPress={snap} />
+        {selfie && existing ? <Text style={s.hint}>A new selfie sends your account back for a quick check.</Text> : null}
+      </Card>
+      <Card title="Car and documents">
         {DOC_FIELDS.map((f) => (
           <Field
             key={f.key}
@@ -256,9 +291,12 @@ function OnDuty({ driver, me, onEditDocs, signOut }: { driver: Driver; me: Profi
     <Screen>
       <Card>
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-          <View>
+          <View style={{ flexDirection: 'row', gap: 10, alignItems: 'center', flexShrink: 1 }}>
+            <DriverPhoto path={driver.selfie_path} name={me.full_name} size={44} />
+            <View style={{ flexShrink: 1 }}>
             <Text style={{ fontSize: 18, fontWeight: '600', color: colors.ink }}>{driver.is_online ? 'You are online' : 'You are offline'}</Text>
             <Text style={s.hint}>{driver.car_colour} {driver.car_make} · {driver.plate}</Text>
+            </View>
           </View>
           <Switch value={driver.is_online} onValueChange={setOnline} trackColor={{ true: colors.accent }} />
         </View>

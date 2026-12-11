@@ -7,6 +7,7 @@ import { RateBox, RatingBadge } from '../../../components/Stars';
 import { ADMIN_WHATSAPP } from '../../../lib/config';
 import { money } from '../../../lib/fares';
 import { FareBreakdown } from '../../../components/FareBreakdown';
+import { DriverPhoto } from '../../../components/DriverPhoto';
 import { FareChangeBox, NegotiationHistory } from '../../../components/Negotiation';
 import { rankOffers, validatePassengerOffer } from '../../../pricing/negotiation';
 import { usePricingConfig } from '../../../pricing/useQuote';
@@ -240,8 +241,9 @@ export default function RideScreen() {
             const diff = Number(o.amount) - Number(ride.offered_fare);
             return (
               <Card key={o.id} style={{ borderColor: same ? colors.accent : colors.line }}>
-                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <View style={{ flexShrink: 1 }}>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+                  <DriverPhoto path={o.driver?.selfie_path} name={o.person?.full_name} size={52} />
+                  <View style={{ flexShrink: 1, flex: 1 }}>
                     <Text style={{ fontWeight: '600', color: colors.ink, fontSize: 16 }}>{o.person?.full_name ?? 'Driver'}</Text>
                     <RatingBadge avg={o.person?.rating_avg} count={o.person?.rating_count} />
                     {o.driver && (
@@ -272,11 +274,14 @@ export default function RideScreen() {
 
       {driver && driverProfile && ride.status !== 'cancelled' && (
         <Card title="Your driver">
+          <View style={{ alignItems: 'center', marginBottom: 10 }}>
+            <DriverPhoto path={driver.selfie_path} name={driverProfile.full_name} size={120} />
+          </View>
           <Row label="Name" value={driverProfile.full_name} />
           <Row label="Rating" value={<RatingBadge avg={driverProfile.rating_avg} count={driverProfile.rating_count} />} />
           <Row label="Car" value={`${driver.car_colour} ${driver.car_make}`} />
           <Row label="Plate" value={driver.plate} />
-          <Note tone="info">Check the plate and ask the driver to say your name before you get in.</Note>
+          <Note tone="info">Check that the driver is the woman in this photo, check the plate, and ask her to say your name before you get in.</Note>
           <Button
             title={`Call ${driverProfile.full_name.split(' ')[0]}`}
             kind="secondary"

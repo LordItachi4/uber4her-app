@@ -21,6 +21,16 @@ export const DEMO_ACCOUNTS = [
   { label: 'Admin (you)', email: 'admin@demo' },
 ];
 
+// Sample "selfies" for the preview: drawn avatars, not photos of real people.
+function avatar(skin: string, hair: string, top: string) {
+  const svg = `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 120'><rect width='120' height='120' fill='#e5f0e7'/><path d='M22 120c4-26 20-38 38-38s34 12 38 38z' fill='${top}'/><ellipse cx='60' cy='56' rx='30' ry='34' fill='${hair}'/><circle cx='60' cy='58' r='22' fill='${skin}'/><path d='M38 52c4-16 40-20 44 0-8-8-34-8-44 0z' fill='${hair}'/><circle cx='52' cy='58' r='2.4' fill='#2b3035'/><circle cx='68' cy='58' r='2.4' fill='#2b3035'/><path d='M53 68q7 5 14 0' stroke='#7a3b2e' stroke-width='2.2' fill='none' stroke-linecap='round'/></svg>`;
+  return `data:image/svg+xml;base64,${btoa(svg)}`;
+}
+const files: Record<string, string> = {
+  'u-maria/selfie-sample.svg': avatar('#8d5a3b', '#1d1512', '#1f6b3a'),
+  'u-hilma/selfie-sample.svg': avatar('#6b4128', '#2b1d16', '#36454f'),
+};
+
 const today = new Date();
 const inYears = (y: number) => `${today.getFullYear() + y}-06-30`;
 const uid = () => Math.random().toString(36).slice(2, 10);
@@ -61,13 +71,13 @@ const db: Tables = {
       id: IDS.maria, car_make: 'Toyota Corolla', car_colour: 'White', plate: 'N 2481 W', permit_number: 'PPT-55821',
       permit_expiry: inYears(1), prdp_expiry: inYears(2), roadworthy_expiry: inYears(1), insurance_expiry: inYears(1),
       police_clearance_date: `${today.getFullYear()}-02-14`, status: 'approved', admin_note: null, is_online: true,
-      lat: MAP_CENTER.lat + 0.012, lng: MAP_CENTER.lng - 0.015, location_at: ago(1),
+      lat: MAP_CENTER.lat + 0.012, lng: MAP_CENTER.lng - 0.015, location_at: ago(1), selfie_path: 'u-maria/selfie-sample.svg', selfie_at: ago(60 * 24 * 40),
     },
     {
       id: IDS.hilma, car_make: 'Honda Fit', car_colour: 'Blue', plate: 'N 5102 W', permit_number: 'PPT-57340',
       permit_expiry: inYears(1), prdp_expiry: inYears(1), roadworthy_expiry: inYears(1), insurance_expiry: inYears(1),
       police_clearance_date: `${today.getFullYear()}-05-20`, status: 'approved', admin_note: null, is_online: true,
-      lat: MAP_CENTER.lat - 0.02, lng: MAP_CENTER.lng - 0.02, location_at: ago(2),
+      lat: MAP_CENTER.lat - 0.02, lng: MAP_CENTER.lng - 0.02, location_at: ago(2), selfie_path: 'u-hilma/selfie-sample.svg', selfie_at: ago(60 * 24 * 20),
     },
     {
       id: IDS.selma, car_make: 'VW Polo Vivo', car_colour: 'Silver', plate: 'N 7730 W', permit_number: 'PPT-60114',
@@ -245,7 +255,8 @@ class Query implements PromiseLike<any> {
           setTimeout(() => demoOffers(r.id), 3000);
         } else if (t === 'drivers') {
           if (r.id !== me) return err('Not allowed');
-          Object.assign(r, { status: 'pending', is_online: false, admin_note: null, lat: null, lng: null, location_at: null });
+          if (r.selfie_path != null && !String(r.selfie_path).startsWith(`${me}/`)) return err('Upload your selfie from the app');
+          Object.assign(r, { status: 'pending', is_online: false, admin_note: null, lat: null, lng: null, location_at: null, selfie_at: r.selfie_path ? new Date().toISOString() : null });
         } else if (['ride_offers', 'ratings', 'pricing_config', 'pricing_config_history', 'fare_quotes', 'negotiation_events', 'fare_change_requests'].includes(t)) {
           return err('new row violates row-level security policy for table "ride_offers"');
         } else if (t === 'push_tokens') {
@@ -269,7 +280,13 @@ class Query implements PromiseLike<any> {
           if (!isAdmin && 'status' in patch) return err('Only an admin can change driver approval');
           const docKeys = ['permit_number', 'permit_expiry', 'prdp_expiry', 'roadworthy_expiry', 'insurance_expiry', 'police_clearance_date', 'plate'];
           if (!isAdmin && docKeys.some((k) => k in patch && patch[k] !== r[k])) Object.assign(patch, { status: 'pending', is_online: false });
+          if (!isAdmin && 'selfie_path' in patch && patch.selfie_path !== r.selfie_path) {
+            if (!patch.selfie_path || !String(patch.selfie_path).startsWith(`${me}/`)) return err('Upload your selfie from the app');
+            Object.assign(patch, { status: 'pending', is_online: false, selfie_at: new Date().toISOString() });
+          }
           if (!isAdmin && patch.is_online && !eligible(r.id)) return err('You can go online only once approved and with valid documents');
+          if (isAdmin && patch.status === 'approved' && r.status !== 'approved' && !(patch.selfie_path ?? r.selfie_path))
+            return err('Cannot approve: the driver has not uploaded a selfie');
           if (isAdmin && patch.status === 'approved') {
             const t0 = today10();
             if ([r.permit_expiry, r.prdp_expiry, r.roadworthy_expiry, r.insurance_expiry].some((d) => d < t0))
@@ -599,7 +616,43 @@ function setUser(id: string | null) {
   authListeners.forEach((l) => l(id ? 'SIGNED_IN' : 'SIGNED_OUT', s));
 }
 
+// Who may see a driver's selfie (same as can_see_driver() in 005_driver_selfies.sql).
+function canSeeDriver(driverId: string) {
+  return (
+    driverId === me ||
+    profileOf(me)?.role === 'admin' ||
+    db.rides.some((r) => r.driver_id === driverId && r.rider_id === me) ||
+    db.ride_offers.some((o) => o.driver_id === driverId && db.rides.some((r) => r.id === o.ride_id && r.rider_id === me && r.status === 'requested'))
+  );
+}
+function toDataUrl(body: unknown, type: string): Promise<string> {
+  if (typeof body === 'string') return Promise.resolve(body);
+  const blob = body instanceof Blob ? body : new Blob([body as ArrayBuffer], { type });
+  return new Promise((resolve, reject) => {
+    const fr = new FileReader();
+    fr.onload = () => resolve(String(fr.result));
+    fr.onerror = () => reject(fr.error);
+    fr.readAsDataURL(blob);
+  });
+}
+const storage = {
+  from: (bucket: string) => ({
+    upload: async (path: string, body: unknown, opts?: { contentType?: string }) => {
+      if (!me) return err('Not signed in');
+      if (bucket !== 'driver-selfies' || path.split('/')[0] !== me) return err('new row violates row-level security policy for table "objects"');
+      files[path] = await toDataUrl(body, opts?.contentType ?? 'image/jpeg');
+      return { data: { path }, error: null };
+    },
+    createSignedUrl: async (path: string, _seconds: number) => {
+      const owner = path.split('/')[0];
+      if (!me || !files[path] || !canSeeDriver(owner)) return err('Object not found');
+      return { data: { signedUrl: files[path] }, error: null };
+    },
+  }),
+};
+
 export const demoClient = {
+  storage,
   auth: {
     getSession: async () => ({ data: { session: session() }, error: null }),
     onAuthStateChange: (cb: (event: string, s: any) => void) => {

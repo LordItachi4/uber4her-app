@@ -6,6 +6,7 @@ import { useAuth } from '../../lib/auth';
 import { errorText, supabase } from '../../lib/supabase';
 import { RatingBadge } from '../../components/Stars';
 import { PricingAdmin } from '../../components/PricingAdmin';
+import { DriverPhoto } from '../../components/DriverPhoto';
 import { PASSENGER_LABEL, STATUS_LABEL, type Driver, type Profile, type Ride } from '../../lib/types';
 
 type Incident = {
@@ -175,10 +176,16 @@ function DriverCard({ driver: d, person, onChange }: { driver: Driver; person?: 
 
   return (
     <Card>
-      <Text style={{ fontWeight: '700', color: colors.ink }}>
-        {person?.full_name ?? '…'} · {d.status}
-        {d.is_online ? ' · online' : ''}
-      </Text>
+      <View style={{ flexDirection: 'row', gap: 12, alignItems: 'center', marginBottom: 6 }}>
+        <DriverPhoto path={d.selfie_path} name={person?.full_name} size={72} />
+        <View style={{ flex: 1 }}>
+          <Text style={{ fontWeight: '700', color: colors.ink }}>
+            {person?.full_name ?? '…'} · {d.status}
+            {d.is_online ? ' · online' : ''}
+          </Text>
+          <Text style={s.hint}>{d.selfie_path ? `Selfie taken ${d.selfie_at ? new Date(d.selfie_at).toLocaleDateString() : ''}` : 'No selfie yet'}</Text>
+        </View>
+      </View>
       {person && <Row label="Phone" value={person.phone} />}
       {person && <Row label="Rating" value={<RatingBadge avg={person.rating_avg} count={person.rating_count} />} />}
       <Row label="Car" value={`${d.car_colour} ${d.car_make}, ${d.plate}`} />
@@ -189,10 +196,15 @@ function DriverCard({ driver: d, person, onChange }: { driver: Driver; person?: 
       {dateRow('Insurance expiry', d.insurance_expiry)}
       <Row label="Police clearance" value={d.police_clearance_date} />
       {d.status === 'pending' && (
-        <Note>Approve only after you have seen the original permit, PrDP, roadworthy, insurance, ID and police clearance.</Note>
+        <Note>Approve only after you have seen the original permit, PrDP, roadworthy, insurance, ID and police clearance, and the selfie matches her ID.</Note>
       )}
       <Field label="Note to driver (optional)" value={note} onChangeText={setNote} />
-      {d.status !== 'approved' && <Button title="Approve" busy={busy} onPress={() => setStatus('approved')} />}
+      {d.status !== 'approved' &&
+        (d.selfie_path ? (
+          <Button title="Approve" busy={busy} onPress={() => setStatus('approved')} />
+        ) : (
+          <Note tone="error">She needs to upload a selfie before you can approve her.</Note>
+        ))}
       {d.status !== 'suspended' && <Button title="Suspend" kind="secondary" busy={busy} onPress={() => setStatus('suspended')} />}
       {d.status === 'suspended' && <Button title="Move back to review" kind="secondary" busy={busy} onPress={() => setStatus('pending')} />}
     </Card>

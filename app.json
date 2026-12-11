@@ -44,6 +44,13 @@
         }
       ],
       [
+        "expo-image-picker",
+        {
+          "cameraPermission": "Drivers take a selfie so riders can check who is picking them up.",
+          "microphonePermission": false
+        }
+      ],
+      [
         "expo-notifications",
         {
           "color": "#1f6b3a"
