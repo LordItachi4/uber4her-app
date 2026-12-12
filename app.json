@@ -56,6 +56,11 @@
           "color": "#1f6b3a"
         }
       ]
-    ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "2b063384-94fc-46f1-8c2d-4a3d3516bc6c"
+      }
+    }
   }
 }
