@@ -1,7 +1,8 @@
 # Builds an installable Android app (.apk) on Expo's free build service.
 # Runs when the app changes on main, or by hand (Actions > Android app build > Run workflow).
 #
-# Needs four repository secrets (GitHub > Settings > Secrets and variables > Actions):
+# Needs the repository secret EXPO_TOKEN (GitHub > Settings > Secrets and variables > Actions).
+# The other three can be secrets, or saved in eas.json (Supabase) and app.json (project ID):
 #   EXPO_TOKEN                     expo.dev > Account settings > Access tokens
 #   EAS_PROJECT_ID                 expo.dev > your project > Project ID
 #   EXPO_PUBLIC_SUPABASE_URL       Supabase > Project Settings > API > Project URL
@@ -33,11 +34,10 @@ jobs:
           SUPABASE_URL: ${{ secrets.EXPO_PUBLIC_SUPABASE_URL }}
           SUPABASE_KEY: ${{ secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY }}
         run: |
+          # Only EXPO_TOKEN must be a secret. The other three may instead be saved in eas.json / app.json;
+          # scripts/ci-prepare-build.mjs checks them.
           missing=""
           [ -z "$EXPO_TOKEN" ] && missing="$missing EXPO_TOKEN"
-          [ -z "$EAS_PROJECT_ID" ] && missing="$missing EAS_PROJECT_ID"
-          [ -z "$SUPABASE_URL" ] && missing="$missing EXPO_PUBLIC_SUPABASE_URL"
-          [ -z "$SUPABASE_KEY" ] && missing="$missing EXPO_PUBLIC_SUPABASE_ANON_KEY"
           if [ -n "$missing" ]; then
             echo "::notice::Android build skipped. Missing secrets:$missing (see docs/ANDROID-SETUP.md)"
             echo "ok=false" >> "$GITHUB_OUTPUT"
@@ -69,7 +69,7 @@ jobs:
         run: |
           node scripts/ci-prepare-build.mjs
           # Commit locally only (never pushed) so the build uploads these settings.
-          git -c user.name=ci -c user.email=ci@localhost commit -q -am "CI: build settings"
+          git -c user.name=ci -c user.email=ci@localhost commit -q -am "CI: build settings" || true
       - name: Start Android build on Expo
         if: steps.secrets.outputs.ok == 'true'
         run: eas build --platform android --profile "${{ inputs.profile || 'preview' }}" --non-interactive --no-wait

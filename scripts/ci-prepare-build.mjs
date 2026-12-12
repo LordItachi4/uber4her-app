@@ -1,15 +1,21 @@
 // Fills the app's connection settings into eas.json and app.json just before an Android build.
-// Used by .github/workflows/android-build.yml. The values come from GitHub repository secrets,
-// so nobody has to edit code: add the secrets and the next build picks them up.
+// Used by .github/workflows/android-build.yml. Each value comes from a GitHub repository secret
+// if set, otherwise from what is already saved in eas.json / app.json.
 //
 //   EXPO_PUBLIC_SUPABASE_URL       e.g. https://abcdxyz.supabase.co
 //   EXPO_PUBLIC_SUPABASE_ANON_KEY  the anon / publishable key (safe to ship in the app)
 //   EAS_PROJECT_ID                 the Expo project ID (a UUID)
 import { readFileSync, writeFileSync } from 'node:fs';
 
-const url = (process.env.EXPO_PUBLIC_SUPABASE_URL ?? '').trim().replace(/\/+$/, '');
-const key = (process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY ?? '').trim();
-const projectId = (process.env.EAS_PROJECT_ID ?? '').trim();
+// A GitHub secret wins; otherwise use the value already saved in eas.json / app.json
+// (the URL, anon key and project ID are not secret, so they may be committed).
+const easFile = JSON.parse(readFileSync('eas.json', 'utf8'));
+const appFile = JSON.parse(readFileSync('app.json', 'utf8'));
+const saved = easFile.build?.preview?.env ?? {};
+const pick = (v, fallback) => (v ?? '').trim() || (fallback ?? '').trim();
+const url = pick(process.env.EXPO_PUBLIC_SUPABASE_URL, saved.EXPO_PUBLIC_SUPABASE_URL).replace(/\/+$/, '');
+const key = pick(process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY, saved.EXPO_PUBLIC_SUPABASE_ANON_KEY);
+const projectId = pick(process.env.EAS_PROJECT_ID, appFile.expo?.extra?.eas?.projectId);
 
 const problems = [];
 if (!/^https:\/\/[a-z0-9-]+\.supabase\.co$/.test(url)) problems.push('EXPO_PUBLIC_SUPABASE_URL should look like https://abcdxyz.supabase.co');
