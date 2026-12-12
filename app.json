@@ -1,7 +1,7 @@
 {
   "expo": {
     "name": "Women-only rides",
-    "slug": "uber4her-app",
+    "slug": "vmb",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
@@ -61,6 +61,7 @@
       "eas": {
         "projectId": "2b063384-94fc-46f1-8c2d-4a3d3516bc6c"
       }
-    }
+    },
+    "owner": "veya_mobilities"
   }
 }
