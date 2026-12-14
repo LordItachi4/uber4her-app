@@ -6,13 +6,24 @@ import { isConfigured } from '../lib/supabase';
 
 // Sends each person to the right home screen for their role.
 export default function Index() {
-  const { session, profile, loading, signOut } = useAuth();
+  const { session, profile, loading, profileError, refreshProfile, signOut } = useAuth();
 
   if (!isConfigured) {
     return (
       <Screen>
         <Text style={s.h1}>Setup needed</Text>
         <Note>Add EXPO_PUBLIC_SUPABASE_URL and EXPO_PUBLIC_SUPABASE_ANON_KEY to a .env file. See README.md.</Note>
+      </Screen>
+    );
+  }
+  if (!loading && session && !profile && profileError) {
+    return (
+      <Screen>
+        <Text style={s.h1}>Could not load your account</Text>
+        <Note>{profileError}</Note>
+        <Text style={s.p}>Check your internet connection and try again. If it keeps happening, contact support.</Text>
+        <Button title="Try again" onPress={refreshProfile} />
+        <Button title="Sign out" kind="secondary" onPress={signOut} />
       </Screen>
     );
   }
