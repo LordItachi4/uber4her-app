@@ -28,7 +28,7 @@ duration_min = distance_km ÷ avg_speed_kmh (32) × 60 × traffic factor (1, 1.2
 
 base_price   = base_fare + distance_km × per_km + duration_min × per_min
 multiplier   = product of the adjustments that apply, then capped to [min_multiplier, max_multiplier]
-minimum      = round_up( max(min_fare, min_base + distance_km × min_per_km + duration_min × min_per_min) )
+minimum      = round_up( max(15, min_fare, min_base + distance_km × min_per_km + duration_min × min_per_min) )
 recommended  = max(minimum, round_up(base_price × multiplier))
 max_offer    = round_up(recommended × max_offer_multiplier)     (highest a rider may offer)
 max_counter  = round_up(recommended × max_counter_multiplier)   (highest a driver may counter)
@@ -51,6 +51,13 @@ driver gets  = agreed fare × (1 − commission_pct ÷ 100)
 | Traffic | Set by an admin (Normal / Moderate / Heavy) | trip time ×1.25 or ×1.5 |
 | Caps | Total multiplier is kept between | 0.9 and 1.5 |
 
+**Fare floor: no price is ever below N$15.** This is fixed in code (`PLATFORM_MIN_FARE` in
+`engine.ts`) and in the database (`009_fare_floor.sql`), not an admin setting. Admins can set
+`min_fare` to N$15 or more, never less. The floor is applied after every adjustment, so no
+discount, low-demand rate, promotion or fare change can take a rider offer, driver offer,
+counteroffer, agreed fare or driver minimum below N$15. The database rejects any such value
+directly, even if an app or function skipped its own check.
+
 The minimum fare is based on distance and time only. Demand discounts never push it down, and
 surges never push it up. Riders see the minimum as "Lowest offer"; the cost-floor numbers behind
 it are never shown.
@@ -72,7 +79,7 @@ There is no free live traffic feed for Windhoek, so traffic is a switch on the a
 * When she accepts, the fare is **locked** with the commission and the driver's earnings.
   A rider's offer is never changed by anyone else.
 * The locked fare changes only if one side proposes a new fare with a reason and the other accepts
-  (`propose_fare_change` / `respond_fare_change`). It can never go below the trip minimum.
+  (`propose_fare_change` / `respond_fare_change`). It can never go below the trip minimum or N$15.
 * Every step is written to `negotiation_events` (shown as "Price history" on the ride screens).
 
 ## 4. Database (migration `supabase/migrations/004_pricing_engine.sql`)
@@ -120,8 +127,9 @@ await supabase.from('rides').insert({ ...rideDetails, quote_id: quote.id, offere
 
 ## 6. Test scenarios (default settings)
 
-Run `npm test` (app formula and rules, 19 tests) and `supabase/tests/pricing-engine-test.sql`
-(the same scenarios against the database; both give the same numbers).
+Run `npm test` (app formula and rules, 20 tests) and `supabase/tests/pricing-engine-test.sql`
+(the same scenarios against the database; both give the same numbers). `supabase/tests/fare-floor-test.sql`
+checks the N$15 floor in the database.
 "Normal" is a weekday at 11:00 with 2 requests and 5 drivers.
 
 | # | Scenario | Recommended | Minimum | Passenger offer | Driver counter | Final fare |
@@ -145,7 +153,8 @@ audit trail, and settings validation.
 ## 7. Integration
 
 1. In Supabase SQL Editor run, in order: `schema.sql`, `002_ratings_payments.sql`, `003_minimum_offer.sql`,
-   `004_pricing_engine.sql`.
+   `004_pricing_engine.sql`, then `005` to `009` (`009_fare_floor.sql` adds the N$15 floor).
+   Or paste `supabase/setup-all.sql` once into a new project.
 2. Sign in as an admin, open **Pricing**, set your prices, and press **Save prices**.
 3. Build the app as usual. Riders now get live prices from `quote_trip`; drivers see trip distance,
    time, recommended fare and their earnings; everyone sees the price history.

@@ -3,7 +3,7 @@
 // preview behaves like the real app, but nothing is saved and nothing leaves the browser.
 // Prices use the same pricing engine and negotiation rules as the server (src/pricing).
 import { MAP_CENTER } from './config';
-import { DEFAULT_PRICING, quoteTrip, roundUp, validatePricingConfig, driverEarnings, type PricingConfig } from '../pricing/engine';
+import { DEFAULT_PRICING, PLATFORM_MIN_FARE, quoteTrip, roundUp, validatePricingConfig, driverEarnings, type PricingConfig } from '../pricing/engine';
 import { canDriverAccept, driverFloor, validateCounter, validatePassengerOffer } from '../pricing/negotiation';
 import { approvalProblems, normalPlate } from './driverChecks';
 import type { Driver, FareChangeRequest, NegotiationEvent, Passenger, Profile, Rating, Ride, RideOffer } from './types';
@@ -302,8 +302,8 @@ class Query implements PromiseLike<any> {
               return err('Cannot approve: a document has expired');
           }
           if (patch.status && patch.status !== 'approved') patch.is_online = false;
-          if ('min_fare' in patch && patch.min_fare != null && !(patch.min_fare > 0 && patch.min_fare <= 2000))
-            return err('Your minimum fare must be between N$1 and N$2000');
+          if ('min_fare' in patch && patch.min_fare != null && !(patch.min_fare >= PLATFORM_MIN_FARE && patch.min_fare <= 2000))
+            return err(`Your minimum fare must be between N$${PLATFORM_MIN_FARE} and N$2000`);
         } else if (t === 'pricing_config') {
           if (!isAdmin) return err('Only an admin can change prices');
           const problems = validatePricingConfig(patch);
@@ -393,7 +393,7 @@ function driverOffer(r: Ride, driverId: string, amount: number) {
 }
 const prices = (r: Ride) => ({
   recommended: Number(r.recommended_fare ?? r.offered_fare),
-  minimum: Number(r.minimum_fare ?? 1),
+  minimum: Math.max(PLATFORM_MIN_FARE, Number(r.minimum_fare ?? 0)),
   max_offer: Number(r.max_offer ?? 5000),
   max_counter: Number(r.max_counter ?? 5000),
 });
@@ -447,7 +447,7 @@ function rpc(name: string, args: Row) {
       demoDriverAfterDecline(r, o);
       return { data: { ...o }, error: null };
     }
-    if (o.amount < (r.minimum_fare ?? 0)) return err('This offer is below the minimum fare');
+    if (o.amount < Math.max(PLATFORM_MIN_FARE, r.minimum_fare ?? 0)) return err('This offer is below the minimum fare');
     if (busy(o.driver_id)) return err('That driver is no longer available. Please pick another offer.');
     const res = choose(o);
     if (profileOf(me)?.role === 'rider') driveToPickup(r.id);
@@ -504,7 +504,8 @@ function rpc(name: string, args: Row) {
     const role = r.rider_id === me ? 'rider' : r.driver_id === me ? 'driver' : null;
     if (!role) return err('Not your ride');
     const amount = Number(args.amount);
-    if (!(amount >= (r.minimum_fare ?? 1))) return err(`The fare cannot be below N$${r.minimum_fare}.`);
+    const fareMin = Math.max(PLATFORM_MIN_FARE, r.minimum_fare ?? 0);
+    if (!(amount >= fareMin)) return err(`The fare cannot be below N$${fareMin}.`);
     if (amount === r.fare) return err('That is already the agreed fare');
     const reason = String(args.reason ?? '').trim();
     if (reason.length < 3) return err('Give a short reason');

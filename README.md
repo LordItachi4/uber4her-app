@@ -102,7 +102,7 @@ These are checked on the server (`supabase/schema.sql`), so a modified app canno
 ```bash
 createdb t && psql -d t -f supabase/tests/local-shim.sql && sed "s/^create extension if not exists pg_net;//" supabase/schema.sql | psql -d t && psql -d t -f supabase/tests/rules-test.sql
 ```
-Each line marked `EXPECT ERROR` should print an error. `rules-test.sql` covers the base schema only (run it before the migrations); after loading the migrations, run `ratings-test.sql`, `minimum-offer-test.sql` (before 004), then on a fresh database with everything loaded (`storage-shim.sql` before 005) `pricing-engine-test.sql`, `selfie-test.sql` and `driver-checks-test.sql`, one per database.
+Each line marked `EXPECT ERROR` should print an error. `rules-test.sql` covers the base schema only (run it before the migrations); after loading the migrations, run `ratings-test.sql`, `minimum-offer-test.sql` (before 004), then on a fresh database with everything loaded (`storage-shim.sql` before 005) `pricing-engine-test.sql`, `selfie-test.sql`, `driver-checks-test.sql` and `fare-floor-test.sql`, one per database.
 
 The pricing engine and negotiation rules also have app-side tests: `npm test`.
 

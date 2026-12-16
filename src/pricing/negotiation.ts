@@ -7,15 +7,22 @@ const ok: Check = { ok: true };
 const no = (code: string, message: string): Check => ({ ok: false, code, message });
 const n$ = (v: number) => `N$${Math.round(v)}`;
 
+import { PLATFORM_MIN_FARE } from './engine.ts';
+
 type Q = { recommended: number; minimum: number; max_offer: number; max_counter: number };
 
 // Rider's offer (new booking or a change while waiting).
+// The lowest price allowed on a trip: its quoted minimum, never below the N$15 platform floor.
+export function tripMinimum(q: Pick<Q, 'minimum'>) {
+  return Math.max(q.minimum, PLATFORM_MIN_FARE);
+}
+
 export function validatePassengerOffer(q: Q, amount: number, changesSoFar = 0, maxChanges = Infinity): Check {
   if (!Number.isFinite(amount) || amount <= 0) return no('invalid_amount', 'Enter your offer in N$.');
-  if (amount < q.minimum)
+  if (amount < tripMinimum(q))
     return no(
       'below_minimum',
-      `Your offer is too low. The lowest offer for this trip is ${n$(q.minimum)}. This minimum keeps trips fair and safe for drivers.`,
+      `Your offer is too low. The lowest offer for this trip is ${n$(tripMinimum(q))}. This minimum keeps trips fair and safe for drivers.`,
     );
   if (amount > q.max_offer) return no('above_maximum', `The highest offer for this trip is ${n$(q.max_offer)}.`);
   if (changesSoFar >= maxChanges) return no('too_many_changes', 'You have changed your offer the maximum number of times.');
@@ -24,7 +31,7 @@ export function validatePassengerOffer(q: Q, amount: number, changesSoFar = 0, m
 
 // The amount a driver will work for: the platform minimum or her own minimum, whichever is higher.
 export function driverFloor(q: Q, driverMin: number | null | undefined) {
-  return Math.max(q.minimum, driverMin ?? 0);
+  return Math.max(tripMinimum(q), driverMin ?? 0);
 }
 
 // Driver accepts the rider's price as it is.
