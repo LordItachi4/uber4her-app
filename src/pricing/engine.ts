@@ -6,6 +6,14 @@
 // All numbers come from a PricingConfig that admins edit in the app (table public.pricing_config).
 // Nothing here is a hardcoded price except DEFAULT_PRICING, used only until the server config loads.
 
+// Hard platform floor: no trip price may ever be below N$15, whatever the admin settings,
+// adjustments, discounts or promotions. The database enforces the same value
+// (supabase/migrations/009_fare_floor.sql). Admins can raise min_fare above it, never below.
+export const PLATFORM_MIN_FARE = 15;
+
+// Apply the platform floor to any final price. Use this after every discount or adjustment.
+export const applyFareFloor = (n: number) => Math.max(PLATFORM_MIN_FARE, n);
+
 export type PeakWindow = { days: number[]; start: string; end: string }; // days: 0=Sun..6=Sat, times "HH:MM" Windhoek time
 
 export type PricingConfig = {
@@ -184,10 +192,10 @@ export function adjustments(cfg: PricingConfig, m: Market): { multiplier: number
 // ---------- fares ----------
 
 // Minimum acceptable fare: flat short-trip minimum or the cost floor, whichever is higher.
-// Not affected by demand discounts.
+// Not affected by demand discounts, and never below the N$15 platform floor.
 export function minimumFare(cfg: PricingConfig, km: number, min: number) {
   const floor = cfg.min_base + km * cfg.min_per_km + min * cfg.min_per_min;
-  return roundUp(Math.max(cfg.min_fare, floor), cfg.round_to);
+  return roundUp(applyFareFloor(Math.max(cfg.min_fare, floor)), cfg.round_to);
 }
 
 // Fare = Base + Distance × per km + Duration × per minute, × capped adjustments, never below the minimum.
@@ -226,7 +234,7 @@ export const CONFIG_LIMITS: Partial<Record<keyof PricingConfig, Limit>> = {
   base_fare: { min: 0 },
   per_km: { min: 0 },
   per_min: { min: 0 },
-  min_fare: { min: 1 },
+  min_fare: { min: PLATFORM_MIN_FARE },
   min_base: { min: 0 },
   min_per_km: { min: 0 },
   min_per_min: { min: 0 },

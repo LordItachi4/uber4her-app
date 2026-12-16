@@ -4,7 +4,7 @@
 // (supabase/tests/pricing-engine-test.sql), so app and server stay in step.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { DEFAULT_PRICING, adjustments, calculateFare, driverEarnings, minimumFare, quoteTrip, tripDistanceKm, validatePricingConfig } from '../src/pricing/engine.ts';
+import { DEFAULT_PRICING, PLATFORM_MIN_FARE, adjustments, calculateFare, driverEarnings, minimumFare, quoteTrip, tripDistanceKm, validatePricingConfig } from '../src/pricing/engine.ts';
 import { canDriverAccept, rankOffers, validateCounter, validatePassengerOffer } from '../src/pricing/negotiation.ts';
 
 const cfg = DEFAULT_PRICING;
@@ -151,4 +151,24 @@ test('Admin settings are checked before saving', () => {
   assert.match(validatePricingConfig({ ...DEFAULT_PRICING, min_multiplier: 1.2 })[0], /min_multiplier/);
   assert.match(validatePricingConfig({ ...DEFAULT_PRICING, night_start: '25:00' })[0], /night_start/);
   assert.match(validatePricingConfig({ ...DEFAULT_PRICING, base_fare: Number.NaN })[0], /base_fare must be a number/);
+});
+
+test('Fare floor: no price is ever below N$15', () => {
+  assert.equal(PLATFORM_MIN_FARE, 15);
+  // Even a config with every price at zero and the biggest discount cannot go under N$15.
+  const cheap = { ...cfg, base_fare: 0, per_km: 0, per_min: 0, min_fare: 1, min_base: 0, min_per_km: 0, min_per_min: 0, round_to: 1, min_multiplier: 0.5, low_demand_multiplier: 0.5 };
+  const lowDemand = { at: TUE_1100, openRequests: 0, onlineDrivers: 10 };
+  for (const km of [0, 0.1, 0.5, 1]) {
+    const q = calculateFare(cheap, km, minsFor(km), lowDemand);
+    assert.ok(q.minimum >= 15, `minimum ${q.minimum} at ${km} km`);
+    assert.ok(q.recommended >= 15, `recommended ${q.recommended} at ${km} km`);
+  }
+  assert.match(validatePricingConfig({ ...cfg, min_fare: 10 })[0], /min_fare must be at least 15/);
+  assert.deepEqual(validatePricingConfig({ ...cfg, min_fare: 15 }), []);
+  // A trip whose stored minimum is below the floor (or missing) still rejects anything under N$15.
+  const weak = { recommended: 10, minimum: 1, max_offer: 100, max_counter: 100 };
+  assert.equal(validatePassengerOffer(weak, 14).ok, false);
+  assert.equal(validatePassengerOffer(weak, 15).ok, true);
+  assert.equal(canDriverAccept(weak, 12, null).ok, false);
+  assert.equal(validateCounter(weak, 20, 14, null, 0, 3).ok, false);
 });
