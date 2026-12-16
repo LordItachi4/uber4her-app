@@ -59,7 +59,9 @@ These are checked on the server (`supabase/schema.sql`), so a modified app canno
 - A driver can go online or accept rides only while approved and every document is in date. When a document expires, she is blocked automatically.
 - Changing any document, the plate, her ID number, licence or selfie sends the driver back to review.
 - Drivers can refuse a ride before the trip starts ("Passenger not on booking" or "I feel unsafe"). The reason is logged.
-- Riders see only their own rides. Drivers see open requests and their own rides. Nobody can make themselves admin from the app.
+- Riders see only their own rides. Drivers see only their own rides. Nobody can make themselves admin from the app.
+- Privacy (`010_privacy.sql`): before a rider chooses, drivers see only the pickup area and street (no house number or pin), drop-off area, distance, price limits, passenger counts by type and the rider's first name and rating. The full address, names, phone numbers, trusted contact and notes go only to the chosen driver.
+- Riders never see a driver's ID number, permit number or document dates. Offers show first name, car, plate, selfie, rating and a rounded distance. The driver's phone, photo and live location are shared only while the trip is active (accepted, arrived, in progress), never after.
 
 ## Setup (about 30 minutes, free)
 
@@ -103,6 +105,8 @@ These are checked on the server (`supabase/schema.sql`), so a modified app canno
 createdb t && psql -d t -f supabase/tests/local-shim.sql && sed "s/^create extension if not exists pg_net;//" supabase/schema.sql | psql -d t && psql -d t -f supabase/tests/rules-test.sql
 ```
 Each line marked `EXPECT ERROR` should print an error. `rules-test.sql` covers the base schema only (run it before the migrations); after loading the migrations, run `ratings-test.sql`, `minimum-offer-test.sql` (before 004), then on a fresh database with everything loaded (`storage-shim.sql` before 005) `pricing-engine-test.sql`, `selfie-test.sql` and `driver-checks-test.sql`, one per database.
+
+`privacy-test.sql` (who can see personal data and live locations) is pass/fail: run it with `-v ON_ERROR_STOP=1` on a fresh database with everything loaded (`storage-shim.sql` before 005); it ends with `ALL PRIVACY CHECKS PASSED` or stops at the first failed check. `supabase/rollback/010_privacy_down.sql` undoes 010 in an emergency (it brings the old exposure back).
 
 The pricing engine and negotiation rules also have app-side tests: `npm test`.
 

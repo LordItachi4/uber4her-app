@@ -60,7 +60,8 @@ select offered_fare, offer_changes from change_offer('40000000-0000-0000-0000-00
 \echo '=== Drivers ==='
 set request.uid = '00000000-0000-0000-0000-00000000000e';
 \echo 'EXPECT ERROR: driver E (own minimum N$120) cannot accept below it'
-select amount from make_offer('40000000-0000-0000-0000-000000000001', (select offered_fare from rides where id='40000000-0000-0000-0000-000000000001'));
+-- Drivers read open requests through open_ride_requests() (010_privacy.sql), not the rides table.
+select amount from make_offer('40000000-0000-0000-0000-000000000001', (select offered_fare from open_ride_requests() where id='40000000-0000-0000-0000-000000000001'));
 \echo 'EXPECT ERROR: counter below her own minimum'
 select amount from make_offer('40000000-0000-0000-0000-000000000001', 110);
 select amount, counter_count from make_offer('40000000-0000-0000-0000-000000000001', 130);
@@ -72,7 +73,7 @@ select amount from make_offer('40000000-0000-0000-0000-000000000001', 5000);
 
 set request.uid = '00000000-0000-0000-0000-00000000000b';
 \echo 'Rider compares offers, declines E, accepts C:'
-select p.full_name, o.amount, o.status from ride_offers o join profiles p on p.id = o.driver_id order by o.amount;
+select first_name, amount, status from ride_offers_for_rider('40000000-0000-0000-0000-000000000001');
 select status from decline_offer((select id from ride_offers where driver_id = '00000000-0000-0000-0000-00000000000e'));
 select status, fare, commission_pct, driver_earnings from choose_offer((select id from ride_offers where driver_id = '00000000-0000-0000-0000-00000000000c'));
 

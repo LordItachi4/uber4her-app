@@ -3,16 +3,15 @@ import { openLink, showDialog } from './dialog';
 import { ADMIN_WHATSAPP, BRAND, EMERGENCY_NUMBER } from './config';
 import { currentPosition } from './location';
 import { supabase } from './supabase';
-import type { Driver, Profile, Ride } from './types';
+import type { Ride, RideDriver } from './types';
 
-export function tripText(ride: Ride, driver: Driver | null, driverProfile: Profile | null) {
+export function tripText(ride: Ride, driver: RideDriver | null) {
   const lines = [
     `I'm taking a ${BRAND} ride (booking ${ride.code}).`,
     `From: ${ride.pickup_text}`,
     `To: ${ride.dropoff_text}`,
   ];
-  if (driver && driverProfile)
-    lines.push(`Driver: ${driverProfile.full_name}, ${driver.car_colour} ${driver.car_make}, plate ${driver.plate}`);
+  if (driver) lines.push(`Driver: ${driver.name}, ${driver.car_colour} ${driver.car_make}, plate ${driver.plate}`);
   return lines.join('\n');
 }
 

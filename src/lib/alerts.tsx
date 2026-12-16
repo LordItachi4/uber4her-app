@@ -73,12 +73,8 @@ export function AlertsHost() {
     }
 
     if (profile.role === 'driver') {
-      ch.on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'rides' }, (pl) => {
-        const r = pl.new as Ride;
-        once(`new:${r.id}`, () =>
-          toast({ title: 'New ride request', body: `${r.pickup_area ?? r.pickup_text} → ${r.dropoff_area ?? r.dropoff_text} · ${money(r.offered_fare)}`, href: '/driver' }),
-        );
-      });
+      // New requests: drivers cannot subscribe to other people's rides (010_privacy.sql), so the
+      // driver screen shows the banner when its regular check finds a new request.
       ch.on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'ride_offers', filter: `driver_id=eq.${profile.id}` }, (pl) => {
         const o = pl.new as RideOffer;
         if (o.status === 'chosen') once(`chosen:${o.id}`, () => toast({ title: 'Your offer was accepted', body: `${money(o.amount)}. Head to the pickup.`, href: '/driver' }));

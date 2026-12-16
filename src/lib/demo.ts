@@ -98,7 +98,7 @@ const db: Tables = {
     },
     {
       id: 'r-open', code: 'B4M9XT', rider_id: IDS.ndapewa, driver_id: null, pickup_area: 'Grove Mall / Kleine Kuppe',
-      pickup_text: 'Grove Mall / Kleine Kuppe', pickup_lat: -22.615, pickup_lng: 17.085, dropoff_area: 'Olympia',
+      pickup_text: 'Grove Mall / Kleine Kuppe', pickup_street: 'Grove Mall of Namibia', pickup_lat: -22.615, pickup_lng: 17.085, dropoff_area: 'Olympia',
       dropoff_text: 'Schanzen Rd, Olympia', dropoff_lat: -22.595, dropoff_lng: 17.095, ...openPrices, offered_fare: openOffer,
       scheduled_at: null, payment_method: 'ewallet',
       passengers: [{ name: 'Ndapewa Haufiku', type: 'woman' }, { name: 'Tangi Haufiku', type: 'boy' }],
@@ -178,10 +178,11 @@ function visible(table: keyof Tables): Row[] {
   const role = profileOf(me)?.role;
   if (role === 'admin') return db[table] as Row[];
   if (table === 'rides')
-    return db.rides.filter((r) => r.rider_id === me || r.driver_id === me || (r.status === 'requested' && eligible(me)));
+    return db.rides.filter((r) => r.rider_id === me || r.driver_id === me); // same as 010_privacy.sql
   const offeredToMe = (driverId: string) =>
     db.ride_offers.some((o) => o.driver_id === driverId && db.rides.some((r) => r.id === o.ride_id && r.rider_id === me && r.status === 'requested'));
   const party = (rideId: string) => db.rides.some((r) => r.id === rideId && (r.rider_id === me || r.driver_id === me));
+  const ACTIVE_TRIP = ['accepted', 'arrived', 'in_progress'];
   if (table === 'pricing_config') return db.pricing_config;
   if (table === 'pricing_config_history') return [];
   if (table === 'fare_quotes') return db.fare_quotes.filter((q) => q.rider_id === me);
@@ -190,12 +191,13 @@ function visible(table: keyof Tables): Row[] {
   if (table === 'ratings') return db.ratings.filter((x) => x.rater_id === me || x.ratee_id === me);
   if (table === 'ride_offers')
     return db.ride_offers.filter((o) => o.driver_id === me || db.rides.some((r) => r.id === o.ride_id && r.rider_id === me));
-  if (table === 'drivers')
-    return db.drivers.filter((d) => d.id === me || offeredToMe(d.id) || db.rides.some((r) => r.driver_id === d.id && r.rider_id === me));
+  // Riders never read the drivers table; profiles are shared only during an active trip (010_privacy.sql).
+  if (table === 'drivers') return db.drivers.filter((d) => d.id === me);
   if (table === 'profiles')
     return db.profiles.filter(
-      (p) => p.id === me || db.rides.some((r) => (r.rider_id === p.id && (r.driver_id === me || (r.status === 'requested' && eligible(me)))) || (r.driver_id === p.id && r.rider_id === me)) || offeredToMe(p.id),
+      (p) => p.id === me || db.rides.some((r) => ACTIVE_TRIP.includes(r.status) && ((r.rider_id === p.id && r.driver_id === me) || (r.driver_id === p.id && r.rider_id === me))),
     );
+  void offeredToMe;
   return db.incidents.filter((i) => i.reporter_id === me);
 }
 
@@ -398,7 +400,67 @@ const prices = (r: Ride) => ({
   max_counter: Number(r.max_counter ?? 5000),
 });
 
+// Safe views from 010_privacy.sql, mirrored for the preview.
+const firstName = (n?: string | null) => (n ?? '').trim().split(' ')[0] || null;
+function approxKm(a: { lat: number | null; lng: number | null }, b: { lat: number | null; lng: number | null }) {
+  if (a.lat == null || a.lng == null || b.lat == null || b.lng == null) return null;
+  const R = 6371, rad = (d: number) => (d * Math.PI) / 180;
+  const h = Math.sin(rad(b.lat - a.lat) / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(rad(b.lng - a.lng) / 2) ** 2;
+  return Math.max(0.5, Math.round(2 * R * Math.asin(Math.sqrt(h)) * 1.3 * 2) / 2);
+}
+const recent = (d: Driver) => d.location_at != null && Date.now() - new Date(d.location_at).getTime() < 10 * 60000;
+function privacyRpc(name: string, args: Row): { data: unknown; error: null } | null {
+  const tripActive = (r: Ride) => ['accepted', 'arrived', 'in_progress'].includes(r.status);
+  if (name === 'ride_offers_for_rider') {
+    const r = db.rides.find((x) => x.id === args.ride && x.rider_id === me && x.status === 'requested');
+    const list = !r ? [] : db.ride_offers
+      .filter((o) => o.ride_id === r.id && o.status === 'pending')
+      .map((o) => {
+        const d = db.drivers.find((x) => x.id === o.driver_id)!;
+        const p = profileOf(o.driver_id);
+        return { ...o, first_name: firstName(p?.full_name), car_make: d.car_make, car_colour: d.car_colour, plate: d.plate,
+          selfie_path: d.selfie_path ?? null, rating_avg: p?.rating_avg ?? null, rating_count: p?.rating_count ?? 0,
+          km_away: recent(d) ? approxKm(d, { lat: r.pickup_lat, lng: r.pickup_lng }) : null };
+      })
+      .sort((a, b) => a.amount - b.amount);
+    return { data: list, error: null };
+  }
+  if (name === 'ride_driver') {
+    const r = db.rides.find((x) => x.id === args.ride && x.rider_id === me && x.driver_id);
+    const d = r && db.drivers.find((x) => x.id === r.driver_id);
+    if (!r || !d) return { data: [], error: null };
+    const p = profileOf(d.id), on = tripActive(r);
+    return { data: [{ driver_id: d.id, name: on ? p?.full_name ?? '' : firstName(p?.full_name) ?? '', phone: on ? p?.phone ?? null : null,
+      car_make: d.car_make, car_colour: d.car_colour, plate: d.plate, selfie_path: on ? d.selfie_path ?? null : null,
+      rating_avg: p?.rating_avg ?? null, rating_count: p?.rating_count ?? 0,
+      lat: on ? d.lat : null, lng: on ? d.lng : null, location_at: on ? d.location_at : null }], error: null };
+  }
+  if (name === 'open_ride_requests') {
+    if (!eligible(me)) return { data: [], error: null };
+    const self = db.drivers.find((x) => x.id === me)!;
+    const count = (r: Ride, t: string) => r.passengers.filter((x) => x.type === t).length;
+    return { data: db.rides.filter((r) => r.status === 'requested').map((r) => {
+      const p = profileOf(r.rider_id);
+      return { id: r.id, code: r.code, pickup_area: r.pickup_area, pickup_street: r.pickup_street ?? null, dropoff_area: r.dropoff_area,
+        distance_km: r.distance_km ?? null, duration_min: r.duration_min ?? null, offered_fare: r.offered_fare, recommended_fare: r.recommended_fare ?? null,
+        minimum_fare: r.minimum_fare ?? null, max_offer: r.max_offer ?? null, max_counter: r.max_counter ?? null, payment_method: r.payment_method,
+        passenger_count: r.passengers.length, women: count(r, 'woman'), girls: count(r, 'girl'), men: count(r, 'man'), boys: count(r, 'boy'),
+        rider_first_name: firstName(p?.full_name), rider_rating_avg: p?.rating_avg ?? null, rider_rating_count: p?.rating_count ?? 0,
+        km_from_me: recent(self) ? approxKm(self, { lat: r.pickup_lat, lng: r.pickup_lng }) : null, created_at: r.created_at };
+    }), error: null };
+  }
+  if (name === 'ride_partners') {
+    const ids: string[] = args.ids ?? [];
+    return { data: db.profiles
+      .filter((p) => ids.includes(p.id) && db.rides.some((r) => (r.rider_id === p.id && r.driver_id === me) || (r.driver_id === p.id && r.rider_id === me)))
+      .map((p) => ({ id: p.id, first_name: firstName(p.full_name), rating_avg: p.rating_avg ?? null, rating_count: p.rating_count ?? 0 })), error: null };
+  }
+  return null;
+}
+
 function rpc(name: string, args: Row) {
+  const safe = privacyRpc(name, args);
+  if (safe) return safe;
   if (name === 'quote_trip') {
     const { pickup_lat, pickup_lng, dropoff_lat, dropoff_lng } = args;
     if (![pickup_lat, pickup_lng, dropoff_lat, dropoff_lng].every(Number.isFinite)) return err('Choose a pickup and a drop-off');
@@ -625,12 +687,12 @@ function setUser(id: string | null) {
   authListeners.forEach((l) => l(id ? 'SIGNED_IN' : 'SIGNED_OUT', s));
 }
 
-// Who may see a driver's selfie (same as can_see_driver() in 005_driver_selfies.sql).
+// Who may see a driver's selfie (same as can_see_driver() in 010_privacy.sql).
 function canSeeDriver(driverId: string) {
   return (
     driverId === me ||
     profileOf(me)?.role === 'admin' ||
-    db.rides.some((r) => r.driver_id === driverId && r.rider_id === me) ||
+    db.rides.some((r) => r.driver_id === driverId && r.rider_id === me && ['accepted', 'arrived', 'in_progress'].includes(r.status)) ||
     db.ride_offers.some((o) => o.driver_id === driverId && db.rides.some((r) => r.id === o.ride_id && r.rider_id === me && r.status === 'requested'))
   );
 }
