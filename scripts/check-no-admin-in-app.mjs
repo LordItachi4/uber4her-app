@@ -13,6 +13,8 @@ const ADMIN_ONLY = [
   'Current admin tools', // sidebar
   'Search by booking code or name', // safety list
   'Nobody has taken this SOS on yet', // incident page
+  'Search by booking code, rider or driver', // rides list
+  'not sent to their phones', // ride page cancel
   'Cannot be approved yet', // driver page
   'Search by name, number plate or permit number', // drivers list
   'Payment not confirmed', // classic finance

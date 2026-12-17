@@ -292,3 +292,118 @@ export async function revealIncidentContact(id: string, who: IncidentContact, re
   if (error) throw error;
   return (data as string | null) ?? null;
 }
+
+// ---------- Rides (Task A5, supabase/migrations/015_admin_rides.sql) ----------
+
+export type RideTab = 'active' | 'scheduled' | 'completed' | 'cancelled' | 'all';
+export type PaymentMethod = 'cash' | 'eft' | 'ewallet';
+
+export const PAYMENT_LABEL: Record<PaymentMethod, string> = { cash: 'Cash', eft: 'EFT', ewallet: 'eWallet' };
+export const RIDE_STATUS_LABEL: Record<string, string> = {
+  requested: 'Looking for a driver', accepted: 'Driver on the way', arrived: 'Driver arrived', in_progress: 'On the trip',
+  completed: 'Completed', cancelled: 'Cancelled',
+};
+
+/** A ride in the list. First names and areas only: no phones, street addresses or positions. */
+export type RideRow = {
+  id: string;
+  code: string;
+  status: string;
+  tab: Exclude<RideTab, 'all'>;
+  created_at: string;
+  scheduled_at: string | null;
+  completed_at: string | null;
+  rider_name: string | null;
+  driver_name: string | null;
+  pickup_area: string;
+  dropoff_area: string;
+  fare: number | null;
+  offered_fare: number | null;
+  payment_method: PaymentMethod;
+  paid: boolean;
+  incident_count: number | null; // null = this role cannot see incidents
+};
+
+export type RideList = { rows: RideRow[]; total: number; page: number; per_page: number; counts: Record<RideTab, number> };
+
+export type RideFilters = { from: Date | null; to: Date | null; payment: PaymentMethod | null; hasIncident: boolean; search: string };
+
+type RidePerson = { id: string; name: string; phone_masked: string | null; rating_avg: number | null; rating_count: number | null };
+
+export type RideDetail = {
+  id: string;
+  code: string;
+  status: string;
+  tab: Exclude<RideTab, 'all'>;
+  created_at: string;
+  scheduled_at: string | null;
+  accepted_at: string | null;
+  started_at: string | null;
+  completed_at: string | null;
+  pickup_area: string | null;
+  pickup_text: string;
+  pickup_lat: number | null;
+  pickup_lng: number | null;
+  dropoff_area: string | null;
+  dropoff_text: string;
+  dropoff_lat: number | null;
+  dropoff_lng: number | null;
+  passengers: Record<string, number> | null; // by type, never names
+  notes: string | null;
+  payment_method: PaymentMethod;
+  paid: boolean;
+  paid_at: string | null;
+  cancelled_by: string | null;
+  cancel_reason: string | null;
+  fares: {
+    recommended: number | null;
+    minimum: number | null;
+    offered: number | null;
+    agreed: number | null;
+    distance_km: number | null;
+    duration_min: number | null;
+    multiplier: number | null;
+    commission_pct: number | null; // null unless the role has finance.view
+    driver_earnings: number | null;
+    commission: number | null;
+  };
+  rider: RidePerson;
+  driver: (RidePerson & { car: string; plate: string | null }) | null;
+  trusted_contact_name: string | null;
+  trusted_contact_phone_masked: string | null;
+  offers: { driver_name: string | null; amount: number; status: string; at: string }[];
+  fare_changes: { amount: number; reason: string | null; status: string; at: string; responded_at: string | null; by: 'rider' | 'driver' | 'admin' }[];
+  timeline: { at: string; actor_role: string; action: string; amount: number | null; who: string | null; reason: string | null }[];
+  ratings: { from: 'rider' | 'driver'; stars: number; comment: string | null; at: string }[];
+  incidents: { id: string; kind: IncidentKind; status: IncidentStatus; created_at: string }[] | null; // null = no safety.view
+};
+
+export type RideContact = 'rider' | 'driver' | 'trusted_contact';
+
+export async function ridesList(tab: RideTab, f: RideFilters, page: number): Promise<RideList> {
+  const { data, error } = await supabase.rpc('admin_rides_list', {
+    p_tab: tab, p_from: f.from?.toISOString() ?? null, p_to: f.to?.toISOString() ?? null, p_payment: f.payment,
+    p_has_incident: f.hasIncident, p_search: f.search || null, p_page: page,
+  });
+  if (error) throw error;
+  return data as RideList;
+}
+
+export async function rideDetail(id: string): Promise<RideDetail> {
+  const { data, error } = await supabase.rpc('admin_ride_detail', { p_ride: id });
+  if (error) throw error;
+  return data as RideDetail;
+}
+
+/** Cancel a ride that has not finished. The reason is shown to nobody but admins and goes into the audit log. */
+export async function cancelRide(id: string, reason: string): Promise<void> {
+  const { error } = await supabase.rpc('admin_cancel_ride', { p_ride: id, p_reason: reason });
+  if (error) throw error;
+}
+
+/** A full phone number. Every call is written to the audit log with the reason. */
+export async function revealRideContact(id: string, who: RideContact, reason: string): Promise<string | null> {
+  const { data, error } = await supabase.rpc('admin_reveal_ride_contact', { p_ride: id, p_who: who, p_reason: reason });
+  if (error) throw error;
+  return (data as string | null) ?? null;
+}

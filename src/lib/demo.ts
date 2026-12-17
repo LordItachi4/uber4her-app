@@ -117,7 +117,7 @@ const db: Tables = {
       cancelled_by: null, cancel_reason: null, fare: null, created_at: ago(3),
     },
   ],
-  ride_offers: [],
+  ride_offers: [{ id: 'o-past', ride_id: 'r-past', driver_id: IDS.maria, amount: pastPrices.recommended_fare, status: 'chosen', counter_count: 0, created_at: ago(60 * 26 - 1) }],
   ratings: [
     { id: 'rt-1', ride_id: 'r-past', rater_id: IDS.maria, ratee_id: IDS.anna, stars: 5, comment: null, created_at: ago(60 * 25) },
     { id: 'rt-2', ride_id: 'r-past', rater_id: IDS.anna, ratee_id: IDS.maria, stars: 5, comment: 'On time and friendly', created_at: ago(60 * 25) },
@@ -160,7 +160,7 @@ HISTORY.forEach(([hoursAgo, status, from, to], i) => {
   db.rides.push({
     id: `r-hist-${i}`, code: `H${String(i + 1).padStart(2, '0')}SMP`, rider_id: IDS.ndapewa, driver_id: done ? IDS.hilma : null,
     pickup_area: from, pickup_text: from, pickup_lat: a.lat, pickup_lng: a.lng, dropoff_area: to, dropoff_text: to, dropoff_lat: b.lat, dropoff_lng: b.lng,
-    ...p, offered_fare: p.recommended_fare, paid: done && i % 3 !== 0, scheduled_at: null, payment_method: 'cash',
+    ...p, offered_fare: p.recommended_fare, paid: done && i % 3 !== 0, scheduled_at: null, payment_method: i % 4 === 1 ? 'eft' : i % 4 === 2 ? 'ewallet' : 'cash',
     passengers: [{ name: 'Ndapewa Haufiku', type: 'woman' }], trusted_contact_name: null, trusted_contact_phone: null, notes: null,
     status, cancelled_by: done ? null : 'rider', cancel_reason: done ? null : 'Plans changed', fare: done ? p.recommended_fare : null,
     commission_pct: done ? 10 : null, driver_earnings: done ? driverEarnings({ commission_pct: 10 }, p.recommended_fare) : null,
@@ -701,6 +701,94 @@ function adminSafety(name: string, args: Row) {
   return { data: phone ?? null, error: null };
 }
 
+// ---------- Admin Rides (015_admin_rides.sql), mirrored for the preview. Sample data only. ----------
+const rideTab = (r: Ride) => (r.status === 'completed' ? 'completed' : r.status === 'cancelled' ? 'cancelled'
+  : r.status === 'requested' && r.scheduled_at && new Date(r.scheduled_at).getTime() > Date.now() + 30 * 60000 ? 'scheduled' : 'active');
+function adminRides(name: string, args: Row) {
+  const perms: string[] = OWNER_PERMISSIONS; // the demo admin is an owner
+  const need = (p: string) => perms.includes(p);
+  if (!need('rides.view')) return err('Admins only');
+  const nameOf = (id?: string | null) => (id ? profileOf(id)?.full_name ?? null : null);
+  if (name === 'admin_rides_list') {
+    const tab = String(args.p_tab ?? 'active');
+    if (!['active', 'scheduled', 'completed', 'cancelled', 'all'].includes(tab)) return err('Unknown tab');
+    const pay = args.p_payment ?? null;
+    if (pay && !['cash', 'eft', 'ewallet'].includes(pay)) return err('Unknown payment method');
+    const from = args.p_from ? new Date(args.p_from).getTime() : null;
+    const to = args.p_to ? new Date(args.p_to).getTime() : null;
+    if (from != null && to != null && to <= from) return err('Choose a valid period');
+    const q = String(args.p_search ?? '').trim().toLowerCase();
+    if (q.length > 80) return err('Search is too long');
+    const page = Math.max(1, Number(args.p_page) || 1);
+    const incidents = (r: Ride) => db.incidents.filter((i) => i.ride_id === r.id).length;
+    const f = db.rides.filter((r) => {
+      const at = new Date(r.created_at).getTime();
+      return (from == null || at >= from) && (to == null || at < to) && (!pay || r.payment_method === pay)
+        && (!args.p_has_incident || incidents(r) > 0)
+        && (!q || r.code.toLowerCase().includes(q) || (nameOf(r.rider_id) ?? '').toLowerCase().includes(q) || (nameOf(r.driver_id) ?? '').toLowerCase().includes(q));
+    });
+    const match = f.filter((r) => tab === 'all' || rideTab(r) === tab)
+      .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+    const rows = match.slice((page - 1) * 25, page * 25).map((r) => ({
+      id: r.id, code: r.code, status: r.status, tab: rideTab(r), created_at: r.created_at, scheduled_at: r.scheduled_at ?? null,
+      completed_at: r.completed_at ?? null, rider_name: firstName(nameOf(r.rider_id)), driver_name: firstName(nameOf(r.driver_id)),
+      pickup_area: r.pickup_area ?? 'Pickup', dropoff_area: r.dropoff_area ?? 'Drop-off', fare: r.fare ?? null, offered_fare: r.offered_fare,
+      payment_method: r.payment_method, paid: !!r.paid, incident_count: need('safety.view') ? incidents(r) : null }));
+    const count = (k: string) => f.filter((r) => rideTab(r) === k).length;
+    return { data: { rows, total: match.length, page, per_page: 25,
+      counts: { active: count('active'), scheduled: count('scheduled'), completed: count('completed'), cancelled: count('cancelled'), all: f.length } }, error: null };
+  }
+  const r = db.rides.find((x) => x.id === args.p_ride);
+  if (!r) return err('Ride not found');
+  const rr = r as Row;
+  if (name === 'admin_ride_detail') {
+    const car = r.driver_id ? db.drivers.find((d) => d.id === r.driver_id) : null;
+    const person = (id: string) => { const p = profileOf(id); return { id, name: p?.full_name ?? null, phone_masked: maskPhone(p?.phone), rating_avg: p?.rating_avg ?? null, rating_count: p?.rating_count ?? 0 }; };
+    const types: Record<string, number> = {};
+    for (const x of r.passengers) types[x.type] = (types[x.type] ?? 0) + 1;
+    const money = need('finance.view');
+    return { data: {
+      id: r.id, code: r.code, status: r.status, tab: rideTab(r), created_at: r.created_at, scheduled_at: r.scheduled_at ?? null,
+      accepted_at: rr.accepted_at ?? null, started_at: rr.started_at ?? null, completed_at: r.completed_at ?? null,
+      pickup_area: r.pickup_area ?? null, pickup_text: r.pickup_text, pickup_lat: r.pickup_lat, pickup_lng: r.pickup_lng,
+      dropoff_area: r.dropoff_area ?? null, dropoff_text: r.dropoff_text, dropoff_lat: r.dropoff_lat, dropoff_lng: r.dropoff_lng,
+      passengers: types, notes: r.notes ?? null, payment_method: r.payment_method, paid: !!r.paid, paid_at: rr.paid_at ?? null,
+      cancelled_by: r.cancelled_by ?? null, cancel_reason: r.cancel_reason ?? null,
+      fares: { recommended: rr.recommended_fare ?? null, minimum: rr.minimum_fare ?? null, offered: r.offered_fare, agreed: r.fare ?? null,
+        distance_km: rr.distance_km ?? null, duration_min: rr.duration_min ?? null, multiplier: rr.price_multiplier ?? null,
+        commission_pct: money ? rr.commission_pct ?? null : null, driver_earnings: money ? rr.driver_earnings ?? null : null,
+        commission: money && r.fare != null && rr.driver_earnings != null ? Math.round((r.fare - rr.driver_earnings) * 100) / 100 : null },
+      rider: person(r.rider_id),
+      driver: car ? { ...person(car.id), car: `${car.car_colour} ${car.car_make}`, plate: car.plate } : null,
+      trusted_contact_name: r.trusted_contact_name ?? null, trusted_contact_phone_masked: maskPhone(r.trusted_contact_phone),
+      offers: db.ride_offers.filter((o) => o.ride_id === r.id).map((o) => ({ driver_name: firstName(nameOf(o.driver_id)), amount: o.amount, status: o.status, at: o.created_at })),
+      fare_changes: db.fare_change_requests.filter((c) => c.ride_id === r.id).map((c) => ({ amount: c.amount, reason: c.reason ?? null, status: c.status,
+        at: c.created_at, responded_at: c.responded_at ?? null, by: c.proposed_by === r.rider_id ? 'rider' : c.proposed_by === r.driver_id ? 'driver' : 'admin' })),
+      timeline: db.negotiation_events.filter((e) => e.ride_id === r.id).map((e) => ({ at: e.created_at, actor_role: e.actor_role, action: e.action, amount: e.amount,
+        who: e.actor_role === 'rider' || e.actor_role === 'driver' ? firstName(nameOf(e.actor_id)) : e.actor_role === 'admin' ? firstName(nameOf(e.actor_id)) ?? 'Admin' : null,
+        reason: (e.details as Row)?.reason ?? null })),
+      ratings: db.ratings.filter((g) => g.ride_id === r.id).map((g) => ({ from: g.rater_id === r.rider_id ? 'rider' : 'driver', stars: g.stars, comment: g.comment ?? null, at: g.created_at })),
+      incidents: need('safety.view') ? db.incidents.filter((i) => i.ride_id === r.id).map((i) => ({ id: i.id, kind: i.kind, status: i.status, created_at: i.created_at })) : null,
+    }, error: null };
+  }
+  const why = String(args.p_reason ?? '').trim();
+  if (name === 'admin_cancel_ride') {
+    if (!need('rides.cancel')) return err('Your role cannot do this');
+    if (why.length < 10) return err('Write a reason of at least 10 characters');
+    if (why.length > 300) return err('Keep the reason under 300 characters');
+    if (['completed', 'cancelled'].includes(r.status)) return err('Ride already finished');
+    const res = rideUpdate(r, { status: 'cancelled', cancelled_by: 'admin', cancel_reason: why });
+    logEvent(r.id, 'admin', 'cancelled', null, { reason: why });
+    return { data: { id: r.id, status: res.data.status }, error: null };
+  }
+  // admin_reveal_ride_contact
+  const who = String(args.p_who);
+  if (!['rider', 'driver', 'trusted_contact'].includes(who)) return err('Unknown contact');
+  if (!need('reveal.contact')) return err('Your role cannot see this');
+  if (why.length < 10) return err('Write a reason of at least 10 characters');
+  return { data: (who === 'rider' ? profileOf(r.rider_id)?.phone : who === 'driver' ? profileOf(r.driver_id)?.phone : r.trusted_contact_phone) ?? null, error: null };
+}
+
 const OWNER_PERMISSIONS = [
   'overview.view', 'live.view', 'rides.view', 'rides.cancel', 'people.view', 'drivers.review', 'drivers.suspend', 'users.block',
   'reveal.driver_docs', 'reveal.contact', 'safety.view', 'safety.manage', 'finance.view', 'finance.mark_paid', 'analytics.view',
@@ -754,6 +842,7 @@ function adminRpc(name: string, args: Row) {
   if (name === 'admin_drivers_list' || name === 'admin_driver_detail' || name === 'admin_set_driver_status' || name === 'admin_reveal_driver')
     return adminDrivers(name, args);
   if (name.startsWith('admin_incident') || name === 'admin_reveal_incident_contact') return adminSafety(name, args);
+  if (['admin_rides_list', 'admin_ride_detail', 'admin_cancel_ride', 'admin_reveal_ride_contact'].includes(name)) return adminRides(name, args);
   if (name === 'admin_recent_activity') {
     const n = Math.min(Math.max(Number(args.p_limit) || 20, 1), 100);
     const trip = (r: Ride) => [r.pickup_area ?? 'pickup', r.dropoff_area ?? 'drop-off'].join(' to ');
@@ -949,7 +1038,7 @@ function rpc(name: string, args: Row) {
   }
   if (name === 'cancel_ride') {
     if (['completed', 'cancelled'].includes(r.status)) return err('Ride already finished');
-    const who = r.rider_id === me ? 'rider' : r.driver_id === me ? 'driver' : profileOf(me)?.role === 'admin' ? 'admin' : null;
+    const who = r.rider_id === me ? 'rider' : r.driver_id === me ? 'driver' : null; // admins use admin_cancel_ride (015)
     if (!who) return err('Not allowed');
     if (who === 'driver' && r.status === 'in_progress') return err('Ride already started; contact admin');
     const res = rideUpdate(r, { status: 'cancelled', cancelled_by: who, cancel_reason: args.reason });

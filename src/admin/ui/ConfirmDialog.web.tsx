@@ -8,6 +8,7 @@ type Props = {
   title: string;
   message: string; // says exactly what will happen
   confirmLabel: string;
+  cancelLabel?: string; // default "Cancel"; change it when the action itself is a cancel
   danger?: boolean;
   reason?: { label: string; minLength?: number; multiline?: boolean; hint?: string }; // ask for a written reason
   choice?: { label: string; options: { value: string; label: string }[] }; // ask to pick one (required)
@@ -15,7 +16,7 @@ type Props = {
   onClose: () => void;
 };
 
-export function ConfirmDialog({ open, title, message, confirmLabel, danger, reason, choice, onConfirm, onClose }: Props) {
+export function ConfirmDialog({ open, title, message, confirmLabel, cancelLabel = 'Cancel', danger, reason, choice, onConfirm, onClose }: Props) {
   const [text, setText] = useState('');
   const [picked, setPicked] = useState('');
   const [busy, setBusy] = useState(false);
@@ -88,7 +89,7 @@ export function ConfirmDialog({ open, title, message, confirmLabel, danger, reas
           </div>
         ) : null}
         <div className="adm-dialog-actions">
-          <button ref={cancelRef} className="adm-btn adm-btn-secondary" onClick={onClose} disabled={busy}>Cancel</button>
+          <button ref={cancelRef} className="adm-btn adm-btn-secondary" onClick={onClose} disabled={busy}>{cancelLabel}</button>
           <button className={`adm-btn ${danger ? 'adm-btn-danger' : 'adm-btn-primary'}`} onClick={run} disabled={busy}>
             {busy ? 'Working…' : confirmLabel}
           </button>
