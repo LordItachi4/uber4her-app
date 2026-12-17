@@ -171,5 +171,12 @@ reset role;
 select pg_temp.check(pg_temp.fails($$truncate admin_audit_log$$), 'even the database owner cannot truncate the log');
 select pg_temp.check(pg_temp.fails($$delete from admin_audit_log$$), 'even the database owner cannot delete from the log');
 
+-- Internal functions stay internal; the dashboard can call only these.
+select pg_temp.check(not has_function_privilege('authenticated', 'public.write_admin_audit(text, text, text, jsonb)', 'execute')
+  and not has_function_privilege('authenticated', 'public.admin_member_role(uuid)', 'execute')
+  and not has_function_privilege('authenticated', 'public.audit_admin_change()', 'execute'), 'internal admin functions are not callable');
+select pg_temp.check(has_function_privilege('authenticated', 'public.admin_whoami()', 'execute')
+  and has_function_privilege('authenticated', 'public.admin_can(text)', 'execute'), 'dashboard functions are callable');
+
 \o
 \echo ALL ADMIN CHECKS PASSED

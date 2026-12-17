@@ -1806,17 +1806,20 @@ create trigger admin_members_touch before update on public.admin_members
   for each row execute function public.touch_admin_member();
 
 -- ---------- Who may call what (same rules as 007) ----------
-revoke execute on function public.admin_role_permissions(text) from public;
-revoke execute on function public.session_aal() from public;
-revoke execute on function public.admin_member_role(uuid) from public;
-revoke execute on function public.admin_role() from public;
-revoke execute on function public.admin_can(text) from public;
-revoke execute on function public.admin_whoami() from public;
-revoke execute on function public.audit_diff(jsonb, jsonb, text[]) from public;
-revoke execute on function public.write_admin_audit(text, text, text, jsonb) from public;
-revoke execute on function public.audit_admin_change() from public;
-revoke execute on function public.audit_log_is_append_only() from public;
-revoke execute on function public.touch_admin_member() from public;
+-- Supabase grants EXECUTE on new functions to authenticated (and sometimes anon) directly, not only through
+-- public, so take it away from all three first, then grant back only what the dashboard calls.
+do $$ declare f text; r text; begin
+  foreach f in array array['public.admin_role_permissions(text)', 'public.session_aal()', 'public.admin_member_role(uuid)',
+    'public.admin_role()', 'public.admin_can(text)', 'public.admin_whoami()', 'public.audit_diff(jsonb, jsonb, text[])',
+    'public.write_admin_audit(text, text, text, jsonb)', 'public.audit_admin_change()', 'public.audit_log_is_append_only()',
+    'public.touch_admin_member()'] loop
+    foreach r in array array['public', 'authenticated', 'anon'] loop
+      if r = 'public' or exists (select 1 from pg_roles where rolname = r) then
+        execute format('revoke execute on function %s from %s', f, r);
+      end if;
+    end loop;
+  end loop;
+end $$;
 grant execute on function public.admin_whoami() to authenticated;
 grant execute on function public.admin_can(text) to authenticated;
 grant execute on function public.admin_role() to authenticated;
