@@ -15,7 +15,7 @@ type Tables = {
 };
 type Listener = { table: string; event: string; col?: string; val?: string; cb: (p: { eventType: string; new: Row }) => void };
 
-const IDS = { anna: 'u-anna', maria: 'u-maria', hilma: 'u-hilma', selma: 'u-selma', admin: 'u-admin', ndapewa: 'u-ndapewa', ndeshi: 'u-ndeshi' };
+const IDS = { anna: 'u-anna', maria: 'u-maria', hilma: 'u-hilma', selma: 'u-selma', admin: 'u-admin', ndapewa: 'u-ndapewa', ndeshi: 'u-ndeshi', eva: 'u-eva' };
 export const DEMO_ACCOUNTS = [
   { label: 'Rider (Anna)', email: 'anna@demo' },
   { label: 'Driver (Maria)', email: 'maria@demo' },
@@ -68,6 +68,8 @@ const db: Tables = {
     { id: IDS.selma, full_name: 'Selma Iipumbu', phone: '+264 81 000 0003', role: 'driver', blocked: false },
     { id: IDS.ndeshi, full_name: 'Ndeshi Amutenya', phone: '+264 81 000 0007', role: 'driver', blocked: false },
     { id: IDS.admin, full_name: 'Admin', phone: '+264 81 000 0004', role: 'admin', blocked: false },
+    // Sample passenger with a low rating for the admin Passengers page (Task A6). She cannot sign in to the preview.
+    { id: IDS.eva, full_name: 'Eva Shilongo', phone: '+264 85 000 0008', role: 'rider', blocked: false, rating_avg: 2.8, rating_count: 4 },
   ],
   drivers: [
     {
@@ -141,6 +143,16 @@ const db: Tables = {
   negotiation_events: [],
   fare_change_requests: [],
 };
+
+// When each sample account joined (for the admin Passengers page and the Overview's new passengers).
+const JOINED: Record<string, number> = { [IDS.anna]: 60 * 24 * 5, [IDS.ndapewa]: 60 * 24 * 20, [IDS.eva]: 60 * 24 * 40,
+  [IDS.maria]: 60 * 24 * 60, [IDS.hilma]: 60 * 24 * 30, [IDS.selma]: 60 * 24 * 2, [IDS.ndeshi]: 60 * 24 * 4, [IDS.admin]: 60 * 24 * 90 };
+for (const p of db.profiles) (p as Row).created_at = ago(JOINED[p.id] ?? 60 * 24);
+// Eva's block history, so the Passengers page shows how blocking looks. Sample data only.
+const demoAccountActions: { user_id: string; action: 'block' | 'unblock'; reason: string; by: string; at: string }[] = [
+  { user_id: IDS.eva, action: 'block', reason: 'Two drivers reported she refused to pay the agreed fare', by: 'Admin', at: ago(60 * 24 * 12) },
+  { user_id: IDS.eva, action: 'unblock', reason: 'Spoke to her by phone, she paid both drivers', by: 'Admin', at: ago(60 * 24 * 10) },
+];
 
 // Older sample trips (Ndapewa with Hilma) so the admin Overview has a week of history to chart.
 // Sample data only: shown under the "Sample data" badge. Neither account can sign in to the preview.
@@ -789,6 +801,78 @@ function adminRides(name: string, args: Row) {
   return { data: (who === 'rider' ? profileOf(r.rider_id)?.phone : who === 'driver' ? profileOf(r.driver_id)?.phone : r.trusted_contact_phone) ?? null, error: null };
 }
 
+// ---------- Admin Passengers (016_admin_passengers.sql), mirrored for the preview. Sample data only. ----------
+function adminPassengers(name: string, args: Row) {
+  const perms: string[] = OWNER_PERMISSIONS; // the demo admin is an owner
+  const need = (p: string) => perms.includes(p);
+  if (!need('people.view')) return err('Admins only');
+  const riders = db.profiles.filter((p) => p.role === 'rider');
+  const isNew = (p: Profile) => Date.now() - new Date((p as Row).created_at).getTime() < 7 * 86400e3;
+  const isLow = (p: Profile) => (p.rating_count ?? 0) >= 3 && Number(p.rating_avg) < 3.5;
+  const completed = (id: string) => db.rides.filter((r) => r.rider_id === id && r.status === 'completed').length;
+  if (name === 'admin_passengers_list') {
+    const tab = String(args.p_tab ?? 'all');
+    if (!['all', 'new', 'low', 'blocked'].includes(tab)) return err('Unknown tab');
+    const q = String(args.p_search ?? '').trim();
+    if (q.length > 80) return err('Search is too long');
+    const digits = /^[0-9 +()-]+$/.test(q) ? q.replace(/\D/g, '').replace(/^0+/, '') : null;
+    if (digits != null && digits.length < 8) return err('Type at least 8 digits of the phone number');
+    const page = Math.max(1, Number(args.p_page) || 1);
+    const f = riders.filter((p) => !q || (digits == null ? p.full_name.toLowerCase().includes(q.toLowerCase()) : p.phone.replace(/\D/g, '').endsWith(digits)));
+    const match = f.filter((p) => tab === 'all' || (tab === 'new' && isNew(p)) || (tab === 'low' && isLow(p)) || (tab === 'blocked' && p.blocked))
+      .sort((a, b) => new Date((b as Row).created_at).getTime() - new Date((a as Row).created_at).getTime());
+    const rows = match.slice((page - 1) * 25, page * 25).map((p) => ({ id: p.id, full_name: p.full_name, phone_masked: maskPhone(p.phone),
+      created_at: (p as Row).created_at, blocked: p.blocked, rating_avg: p.rating_avg ?? null, rating_count: p.rating_count ?? 0, trips_completed: completed(p.id) }));
+    return { data: { rows, total: match.length, page, per_page: 25,
+      counts: { all: f.length, new: f.filter(isNew).length, low: f.filter(isLow).length, blocked: f.filter((p) => p.blocked).length } }, error: null };
+  }
+  const p = riders.find((x) => x.id === args.p_user);
+  if (!p) return err('Passenger not found');
+  if (name === 'admin_passenger_detail') {
+    const mine = db.rides.filter((r) => r.rider_id === p.id).sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+    const cur = mine.find((r) => ['requested', 'accepted', 'arrived', 'in_progress'].includes(r.status));
+    return { data: {
+      id: p.id, full_name: p.full_name, phone_masked: maskPhone(p.phone), created_at: (p as Row).created_at, blocked: p.blocked,
+      rating_avg: p.rating_avg ?? null, rating_count: p.rating_count ?? 0, trips_completed: completed(p.id),
+      trips_cancelled_by_her: mine.filter((r) => r.status === 'cancelled' && r.cancelled_by === 'rider').length,
+      current_ride: cur ? { id: cur.id, code: cur.code, status: cur.status } : null,
+      rides: mine.slice(0, 20).map((r) => ({ id: r.id, code: r.code, status: r.status, created_at: r.created_at, pickup_area: r.pickup_area ?? 'Pickup',
+        dropoff_area: r.dropoff_area ?? 'Drop-off', fare: r.fare ?? r.offered_fare, agreed: r.fare != null,
+        driver_name: firstName(profileOf(r.driver_id)?.full_name), cancelled_by: r.cancelled_by ?? null })),
+      ratings: db.ratings.filter((g) => g.ratee_id === p.id).map((g) => ({ stars: g.stars, comment: g.comment ?? null, at: g.created_at,
+        driver_name: firstName(profileOf(g.rater_id)?.full_name), ride_id: g.ride_id, ride_code: db.rides.find((r) => r.id === g.ride_id)?.code ?? '' })),
+      incidents: need('safety.view') ? db.incidents.filter((i) => i.reporter_id === p.id || db.rides.some((r) => r.id === i.ride_id && r.rider_id === p.id))
+        .map((i) => ({ id: i.id, kind: i.kind, status: i.status, created_at: i.created_at, by_her: i.reporter_id === p.id,
+          ride_code: db.rides.find((r) => r.id === i.ride_id)?.code ?? null })) : null,
+      history: demoAccountActions.filter((a) => a.user_id === p.id).slice().reverse().map(({ action, reason, by, at }) => ({ action, reason, by, at })),
+    }, error: null };
+  }
+  const why = String(args.p_reason ?? '').trim();
+  if (name === 'admin_set_blocked') {
+    if (!need('users.block')) return err('Your role cannot do this');
+    if (why.length < 10) return err('Write a reason of at least 10 characters');
+    if (why.length > 300) return err('Keep the reason under 300 characters');
+    const to = !!args.p_blocked;
+    if (p.blocked === to) return err(`${firstName(p.full_name)} is already ${to ? 'blocked' : 'active'}`);
+    if (to && db.rides.some((r) => r.rider_id === p.id && ['accepted', 'arrived', 'in_progress'].includes(r.status)))
+      return err('She has a ride under way. Wait until it ends, or cancel it on the ride page first');
+    let n = 0;
+    if (to) for (const r of db.rides.filter((x) => x.rider_id === p.id && x.status === 'requested')) {
+      rideUpdate(r, { status: 'cancelled', cancelled_by: 'admin', cancel_reason: why });
+      logEvent(r.id, 'admin', 'cancelled', null, { reason: why });
+      n++;
+    }
+    p.blocked = to;
+    demoAccountActions.push({ user_id: p.id, action: to ? 'block' : 'unblock', reason: why, by: firstName(profileOf(me)?.full_name) ?? 'Admin', at: new Date().toISOString() });
+    emit('profiles', 'UPDATE', p as Row);
+    return { data: { id: p.id, blocked: to, cancelled_requests: n }, error: null };
+  }
+  // admin_reveal_passenger_phone
+  if (!need('reveal.contact')) return err('Your role cannot see this');
+  if (why.length < 10) return err('Write a reason of at least 10 characters');
+  return { data: p.phone ?? null, error: null };
+}
+
 const OWNER_PERMISSIONS = [
   'overview.view', 'live.view', 'rides.view', 'rides.cancel', 'people.view', 'drivers.review', 'drivers.suspend', 'users.block',
   'reveal.driver_docs', 'reveal.contact', 'safety.view', 'safety.manage', 'finance.view', 'finance.mark_paid', 'analytics.view',
@@ -843,6 +927,7 @@ function adminRpc(name: string, args: Row) {
     return adminDrivers(name, args);
   if (name.startsWith('admin_incident') || name === 'admin_reveal_incident_contact') return adminSafety(name, args);
   if (['admin_rides_list', 'admin_ride_detail', 'admin_cancel_ride', 'admin_reveal_ride_contact'].includes(name)) return adminRides(name, args);
+  if (['admin_passengers_list', 'admin_passenger_detail', 'admin_set_blocked', 'admin_reveal_passenger_phone'].includes(name)) return adminPassengers(name, args);
   if (name === 'admin_recent_activity') {
     const n = Math.min(Math.max(Number(args.p_limit) || 20, 1), 100);
     const trip = (r: Ride) => [r.pickup_area ?? 'pickup', r.dropoff_area ?? 'drop-off'].join(' to ');

@@ -95,18 +95,20 @@ select admin_incident_update((select id from incidents limit 1), 'close', 'Spoke
 select pg_temp.check(exists (select 1 from admin_audit_log where action = 'incident.update'
   and changes -> 'resolved' ->> 'to' = 'true'), 'resolving an incident is logged');
 -- A reason set by an admin function is stored with the change.
-begin;
-select set_config('app.admin_reason', 'Rider asked to pause', true);
-update profiles set blocked = true where id = '00000000-0000-0000-0000-00000000000b';
-commit;
+-- Since 016, admins block and unblock riders only through admin_set_blocked (direct profile edits are refused).
+select admin_set_blocked('00000000-0000-0000-0000-00000000000b', true, 'Rider asked to pause');
 select pg_temp.check(exists (select 1 from admin_audit_log where action = 'profile.block'
   and reason = 'Rider asked to pause'), 'the reason is stored with the change');
-update profiles set blocked = false where id = '00000000-0000-0000-0000-00000000000b';
+reset role;
+update profiles set blocked = false where id = '00000000-0000-0000-0000-00000000000b'; -- as the owner in the SQL editor
+set role authenticated;
 select pg_temp.check((select reason from admin_audit_log where action = 'profile.block' order by id desc limit 1) is null,
   'a reason does not leak into the next transaction');
 select pg_temp.check((select count(*) from admin_audit_log where action = 'profile.block') = 2, 'blocking and unblocking are logged');
 -- Sensitive values never enter the log.
-update profiles set phone = '+264819999999' where id = '00000000-0000-0000-0000-00000000000b';
+reset role;
+update profiles set phone = '+264819999999' where id = '00000000-0000-0000-0000-00000000000b'; -- SQL editor
+set role authenticated;
 select pg_temp.check((select changes ->> 'phone' from admin_audit_log where action = 'profile.update' order by id desc limit 1) = 'changed',
   'a phone change is logged as "changed", not the number');
 select pg_temp.check(not exists (select 1 from admin_audit_log where changes::text like '%9999999%' or changes::text like '%90010100123%'),

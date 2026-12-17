@@ -122,14 +122,25 @@ export default function IncidentDetail() {
             <h3 id="inc-people">People</h3>
             <dl className="adm-dl">
               <dt>Reported by</dt>
-              <dd>{d.reporter.name} ({ROLE_WORD[d.reporter.role] ?? d.reporter.role})</dd>
+              <dd>
+                {d.reporter.role === 'rider' && can('people.view') ? (
+                  <a href={adminHref(`/admin/passengers/${d.reporter.id}`)} onClick={(e) => go(e, `/admin/passengers/${d.reporter.id}`)} style={{ color: t.primary }}>{d.reporter.name}</a>
+                ) : d.reporter.role === 'driver' && can('people.view') ? (
+                  <a href={adminHref(`/admin/drivers/${d.reporter.id}`)} onClick={(e) => go(e, `/admin/drivers/${d.reporter.id}`)} style={{ color: t.primary }}>{d.reporter.name}</a>
+                ) : d.reporter.name} ({ROLE_WORD[d.reporter.role] ?? d.reporter.role})
+              </dd>
               <dt>Their phone</dt>
               <dd><MaskedValue masked={d.reporter.phone_masked} what="phone number" allowed={can('reveal.contact')} reveal={reveal('reporter')} /></dd>
               {d.ride ? (
                 <>
                   {d.ride.rider.id !== d.reporter.id ? (
                     <>
-                      <dt>Rider</dt><dd>{d.ride.rider.name}</dd>
+                      <dt>Rider</dt>
+                      <dd>
+                        {can('people.view') ? (
+                          <a href={adminHref(`/admin/passengers/${d.ride.rider.id}`)} onClick={(e) => go(e, `/admin/passengers/${d.ride!.rider.id}`)} style={{ color: t.primary }}>{d.ride.rider.name}</a>
+                        ) : d.ride.rider.name}
+                      </dd>
                       <dt>Rider's phone</dt>
                       <dd><MaskedValue masked={d.ride.rider.phone_masked} what="phone number" allowed={can('reveal.contact')} reveal={reveal('rider')} /></dd>
                     </>

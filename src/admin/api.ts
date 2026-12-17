@@ -407,3 +407,64 @@ export async function revealRideContact(id: string, who: RideContact, reason: st
   if (error) throw error;
   return (data as string | null) ?? null;
 }
+
+// ---------- Passengers (Task A6, supabase/migrations/016_admin_passengers.sql) ----------
+
+export type PassengerTab = 'all' | 'new' | 'low' | 'blocked';
+
+/** A rider in the list. The phone is always masked. */
+export type PassengerRow = {
+  id: string;
+  full_name: string;
+  phone_masked: string | null;
+  created_at: string;
+  blocked: boolean;
+  rating_avg: number | null;
+  rating_count: number | null;
+  trips_completed: number;
+};
+
+export type PassengerList = { rows: PassengerRow[]; total: number; page: number; per_page: number; counts: Record<PassengerTab, number> };
+
+export type PassengerDetail = {
+  id: string;
+  full_name: string;
+  phone_masked: string | null; // the full number only comes from revealPassengerPhone()
+  created_at: string;
+  blocked: boolean;
+  rating_avg: number | null;
+  rating_count: number | null;
+  trips_completed: number;
+  trips_cancelled_by_her: number;
+  current_ride: { id: string; code: string; status: string } | null;
+  rides: { id: string; code: string; status: string; created_at: string; pickup_area: string; dropoff_area: string; fare: number | null; agreed: boolean; driver_name: string | null; cancelled_by: string | null }[];
+  ratings: { stars: number; comment: string | null; at: string; driver_name: string | null; ride_id: string; ride_code: string }[];
+  incidents: { id: string; kind: IncidentKind; status: IncidentStatus; created_at: string; by_her: boolean; ride_code: string | null }[] | null; // null = no safety.view
+  history: { action: 'block' | 'unblock'; reason: string; at: string; by: string }[];
+};
+
+export async function passengersList(tab: PassengerTab, search: string, page: number): Promise<PassengerList> {
+  const { data, error } = await supabase.rpc('admin_passengers_list', { p_tab: tab, p_search: search || null, p_page: page });
+  if (error) throw error;
+  return data as PassengerList;
+}
+
+export async function passengerDetail(id: string): Promise<PassengerDetail> {
+  const { data, error } = await supabase.rpc('admin_passenger_detail', { p_user: id });
+  if (error) throw error;
+  return data as PassengerDetail;
+}
+
+/** Block (she can no longer book; a request still looking for a driver is cancelled) or unblock. Logged with the reason. */
+export async function setPassengerBlocked(id: string, blocked: boolean, reason: string): Promise<{ cancelled_requests: number }> {
+  const { data, error } = await supabase.rpc('admin_set_blocked', { p_user: id, p_blocked: blocked, p_reason: reason });
+  if (error) throw error;
+  return data as { cancelled_requests: number };
+}
+
+/** Her full phone number. Every call is written to the audit log with the reason. */
+export async function revealPassengerPhone(id: string, reason: string): Promise<string | null> {
+  const { data, error } = await supabase.rpc('admin_reveal_passenger_phone', { p_user: id, p_reason: reason });
+  if (error) throw error;
+  return (data as string | null) ?? null;
+}
