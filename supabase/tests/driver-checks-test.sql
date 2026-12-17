@@ -41,7 +41,9 @@ set request.uid = '00000000-0000-0000-0000-0000000000d1';
 update drivers set police_clearance_date = current_date - 10 where id = '00000000-0000-0000-0000-0000000000d1';
 set request.uid = '00000000-0000-0000-0000-0000000000a9';
 select admin_set_driver_status('00000000-0000-0000-0000-0000000000d1', 'approved', 'Test approval reason') is not null as done;
+set request.uid = '00000000-0000-0000-0000-0000000000d1'; -- since 017 admins read drivers only through admin_* functions; the driver reads her own row
 select status, approved_by is not null as recorded from drivers where id = '00000000-0000-0000-0000-0000000000d1';
+set request.uid = '00000000-0000-0000-0000-0000000000a9';
 select driver_is_eligible('00000000-0000-0000-0000-0000000000d1') as eligible;
 
 \echo 'Expired licence makes her ineligible; new licence date sends her back to review'

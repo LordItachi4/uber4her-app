@@ -7,7 +7,9 @@ import { LANDMARKS } from '../lib/places';
 import { colors } from './ui';
 
 export type MapPin = { id: string; lat: number; lng: number; label: string; color?: string };
-type Props = { pins: MapPin[]; height?: number; onPick?: (lat: number, lng: number) => void; fit?: boolean };
+// onPinPress and selected are used by the admin Live Operations page (web only).
+type Props = { pins: MapPin[]; height?: number; onPick?: (lat: number, lng: number) => void; fit?: boolean;
+  onPinPress?: (id: string) => void; selected?: string | null };
 
 // A public web build (EXPO_PUBLIC_REAL_MAP=1) shows the real OpenStreetMap with every street name.
 // The private Claude preview cannot load map images, so it draws a simple map with landmarks instead.
@@ -27,13 +29,15 @@ function loadLeaflet(): Promise<LeafletGlobal> {
   return Promise.resolve(L);
 }
 
-function RealMap({ pins, height = 260, onPick, fit = true }: Props) {
+function RealMap({ pins, height = 260, onPick, fit = true, onPinPress, selected }: Props) {
   const box = useRef<unknown>(null);
   const map = useRef<LeafletMap | null>(null);
   const L = useRef<LeafletGlobal | null>(null);
   const markers = useRef<Record<string, LeafletMarker>>({});
   const pick = useRef(onPick);
   pick.current = onPick;
+  const press = useRef(onPinPress);
+  press.current = onPinPress;
   const lastShape = useRef('');
   const [ready, setReady] = useState(false);
 
@@ -64,14 +68,23 @@ function RealMap({ pins, height = 260, onPick, fit = true }: Props) {
     for (const p of pins) {
       seen.add(p.id);
       const existing = markers.current[p.id];
+      const style = { radius: p.id === selected ? 12 : 9, color: p.id === selected ? colors.ink : '#fff', weight: 3, fillColor: p.color ?? colors.accent, fillOpacity: 1 };
       if (existing) {
         existing.setLatLng([p.lat, p.lng]);
+        existing.setStyle(style);
+        existing.setRadius(style.radius);
         existing.setTooltipContent(p.label);
       } else {
-        markers.current[p.id] = lib
-          .circleMarker([p.lat, p.lng], { radius: 9, color: '#fff', weight: 3, fillColor: p.color ?? colors.accent, fillOpacity: 1 })
+        const id = p.id;
+        markers.current[id] = lib
+          .circleMarker([p.lat, p.lng], style)
           .addTo(m)
-          .bindTooltip(p.label, { permanent: true, direction: 'top', offset: [0, -8] });
+          .bindTooltip(p.label, { permanent: true, direction: 'top', offset: [0, -8] })
+          .on('click', (e: L.LeafletMouseEvent) => {
+            if (!press.current) return;
+            L.current?.DomEvent.stopPropagation(e);
+            press.current(id);
+          });
       }
     }
     for (const id of Object.keys(markers.current))
@@ -85,7 +98,7 @@ function RealMap({ pins, height = 260, onPick, fit = true }: Props) {
       else if (pins.length > 1) m.fitBounds(pins.map((p) => [p.lat, p.lng]), { padding: [50, 50], maxZoom: 16 });
     }
     lastShape.current = shape;
-  }, [pins, ready, fit]);
+  }, [pins, ready, fit, selected]);
 
   return (
     <View style={{ height, borderRadius: 12, overflow: 'hidden', borderWidth: 1, borderColor: colors.line, marginBottom: 14 }}>
@@ -98,7 +111,7 @@ function RealMap({ pins, height = 260, onPick, fit = true }: Props) {
 
 const SPAN = 0.05; // degrees shown around the pins
 
-function DrawnMap({ pins, height = 260, onPick }: Props) {
+function DrawnMap({ pins, height = 260, onPick, onPinPress, selected }: Props) {
   const el = useRef<unknown>(null);
   const lats = pins.map((p) => p.lat);
   const lngs = pins.map((p) => p.lng);
@@ -142,14 +155,18 @@ function DrawnMap({ pins, height = 260, onPick }: Props) {
         </View>
       ))}
       {pins.map((p) => (
-        <View
+        <Pressable
           key={p.id}
-          pointerEvents="none"
-          style={{ position: 'absolute', left: `${fx(p.lng) * 100}%`, top: `${fy(p.lat) * 100}%`, transform: [{ translateX: -9 }, { translateY: -9 }], alignItems: 'center', transitionProperty: 'left, top', transitionDuration: '1.2s' } as object}
+          disabled={!onPinPress}
+          pointerEvents={onPinPress ? 'auto' : 'none'}
+          onPress={() => onPinPress?.(p.id)}
+          accessibilityRole={onPinPress ? 'button' : undefined}
+          accessibilityLabel={onPinPress ? p.label : undefined}
+          style={{ position: 'absolute', left: `${fx(p.lng) * 100}%`, top: `${fy(p.lat) * 100}%`, transform: [{ translateX: -9 }, { translateY: -9 }], alignItems: 'center', transitionProperty: 'left, top', transitionDuration: '1.2s', zIndex: p.id === selected ? 2 : 1 } as object}
         >
-          <View style={{ width: 18, height: 18, borderRadius: 9, backgroundColor: p.color ?? colors.accent, borderWidth: 3, borderColor: '#fff' }} />
+          <View style={{ width: 18, height: 18, borderRadius: 9, backgroundColor: p.color ?? colors.accent, borderWidth: 3, borderColor: p.id === selected ? colors.ink : '#fff' }} />
           <Text style={{ marginTop: 2, backgroundColor: '#fff', paddingHorizontal: 6, borderRadius: 4, fontSize: 12, fontWeight: '600', color: colors.ink }}>{p.label}</Text>
-        </View>
+        </Pressable>
       ))}
       <Text pointerEvents="none" style={{ position: 'absolute', right: 8, bottom: 6, fontSize: 11, color: '#8a8f7a' }}>
         Preview map · phones show the full street map

@@ -468,3 +468,73 @@ export async function revealPassengerPhone(id: string, reason: string): Promise<
   if (error) throw error;
   return (data as string | null) ?? null;
 }
+
+// ---------- Live Operations (Task A7, supabase/migrations/017_admin_live.sql) ----------
+
+export type LiveDriver = {
+  id: string;
+  first_name: string | null;
+  lat: number;
+  lng: number;
+  location_at: string;
+  stale: boolean; // no position for more than 2 minutes
+  ride_id: string | null;
+  ride_code: string | null;
+  ride_status: 'accepted' | 'arrived' | 'in_progress' | null;
+};
+export type LiveWaiting = {
+  id: string;
+  code: string;
+  created_at: string;
+  scheduled_at: string | null;
+  waiting_since: string;
+  pickup_area: string | null;
+  pickup_street: string | null;
+  dropoff_area: string | null;
+  lat: number | null;
+  lng: number | null;
+  rider_name: string | null;
+  offered_fare: number;
+  payment_method: PaymentMethod;
+  offers: number;
+};
+export type LiveUnderWay = {
+  id: string;
+  code: string;
+  status: 'accepted' | 'arrived' | 'in_progress';
+  pickup_area: string | null;
+  dropoff_area: string | null;
+  lat: number | null; // pickup point until the trip starts
+  lng: number | null;
+  rider_name: string | null;
+  driver_id: string | null;
+  driver_name: string | null;
+  since: string; // accepted (on the way, arrived) or started (on the trip)
+};
+export type LiveBoard = { drivers: LiveDriver[]; waiting: LiveWaiting[]; under_way: LiveUnderWay[]; as_of: string };
+
+export async function liveBoard(): Promise<LiveBoard> {
+  const { data, error } = await supabase.rpc('admin_live_board');
+  if (error) throw error;
+  return data as LiveBoard;
+}
+
+// ---------- Classic screen (017_admin_live.sql), until the Finance page replaces it ----------
+
+export type WatchList = {
+  low_drivers: { id: string; full_name: string; rating_avg: number; rating_count: number }[] | null; // null without people.view
+  unpaid: { id: string; code: string; fare: number | null; completed_at: string | null; rider_name: string | null; driver_name: string | null }[] | null; // null without finance.view
+  open_requests: number;
+  online_drivers: number;
+};
+
+export async function watchList(): Promise<WatchList> {
+  const { data, error } = await supabase.rpc('admin_watch_list');
+  if (error) throw error;
+  return data as WatchList;
+}
+
+export async function markPaid(rideId: string): Promise<void> {
+  const { error } = await supabase.rpc('admin_mark_paid', { ride: rideId });
+  if (error) throw error;
+}

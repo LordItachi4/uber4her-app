@@ -30,7 +30,9 @@ set request.uid = '00000000-0000-0000-0000-0000000000c1';
 update drivers set selfie_path = '00000000-0000-0000-0000-0000000000c1/selfie.jpg' returning status, selfie_at is not null as stamped;
 set request.uid = '00000000-0000-0000-0000-0000000000a1';
 select admin_set_driver_status('00000000-0000-0000-0000-0000000000c1', 'approved', 'Selfie test approval') is not null as done;
+set request.uid = '00000000-0000-0000-0000-0000000000c1'; -- the driver reads her own row (017)
 select status from drivers where id = '00000000-0000-0000-0000-0000000000c1';
+set request.uid = '00000000-0000-0000-0000-0000000000a1';
 select count(*) as admin_sees_selfie from storage.objects where bucket_id = 'driver-selfies';
 
 \echo '=== New selfie sends her back to review ==='
@@ -38,7 +40,9 @@ set request.uid = '00000000-0000-0000-0000-0000000000c1';
 update drivers set selfie_path = '00000000-0000-0000-0000-0000000000c1/selfie2.jpg' returning status;
 set request.uid = '00000000-0000-0000-0000-0000000000a1';
 select admin_set_driver_status('00000000-0000-0000-0000-0000000000c1', 'approved', 'Selfie test approval') is not null as done;
+set request.uid = '00000000-0000-0000-0000-0000000000c1'; -- the driver reads her own row (017)
 select status from drivers where id = '00000000-0000-0000-0000-0000000000c1';
+set request.uid = '00000000-0000-0000-0000-0000000000a1';
 
 \echo '=== Riders see the selfie only when she offers or drives ==='
 set request.uid = '00000000-0000-0000-0000-0000000000b1';

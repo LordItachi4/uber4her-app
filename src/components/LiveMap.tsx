@@ -44,7 +44,9 @@ map.on('click',function(e){
 });
 </script></body></html>`;
 
-type Props = { pins: MapPin[]; height?: number; onPick?: (lat: number, lng: number) => void; fit?: boolean };
+// onPinPress and selected are only used on the web (admin Live Operations page); the phone map ignores them.
+type Props = { pins: MapPin[]; height?: number; onPick?: (lat: number, lng: number) => void; fit?: boolean;
+  onPinPress?: (id: string) => void; selected?: string | null };
 
 export function LiveMap({ pins, height = 260, onPick, fit = true }: Props) {
   const ref = useRef<WebViewHandle>(null);

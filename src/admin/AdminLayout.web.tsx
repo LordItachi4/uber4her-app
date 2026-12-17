@@ -8,6 +8,7 @@ import { supabase } from '../lib/supabase';
 import { sosAlerts, whoami, type SosAlert, type WhoAmI } from './api';
 import { timeAgo } from './format';
 import { useAdminQuery } from './hooks/useAdminQuery';
+import { listenToSignals } from './hooks/useTableRefresh';
 import { can, NAV, ROLE_LABEL, type Permission } from './permissions';
 import { ConfirmDialog } from './ui/ConfirmDialog.web';
 import { Icon } from './ui/Icons.web';
@@ -194,7 +195,7 @@ function Shell({ me }: { me: WhoAmI }) {
 
 /**
  * Red banner on every admin page while an SOS is waiting for someone to take it on (Task A4). It updates live
- * through realtime on incidents, and every 30 seconds in case a live update is missed.
+ * through the incidents change signal (017), and every 30 seconds in case a live update is missed.
  */
 function SosBanner({ path }: { path: string }) {
   const [state, setState] = useState<{ alerts: SosAlert[]; count: number } | null>(null);
@@ -206,12 +207,12 @@ function SosBanner({ path }: { path: string }) {
     const soon = () => { clearTimeout(timer); timer = setTimeout(load, 500); };
     load();
     const every = setInterval(() => { load(); tick((n) => n + 1); }, 30_000);
-    const ch = supabase.channel('admin-sos-banner').on('postgres_changes', { event: '*', schema: 'public', table: 'incidents' }, soon).subscribe();
+    const stop = listenToSignals('admin-sos-banner', ['incidents'], soon);
     return () => {
       live = false;
       clearTimeout(timer);
       clearInterval(every);
-      supabase.removeChannel(ch);
+      stop();
     };
   }, []);
   if (!state || state.count === 0) return null;

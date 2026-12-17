@@ -123,9 +123,9 @@ select pg_temp.check((select count(*) from ride_partners(array['00000000-0000-00
                      'strangers get nothing from ride_partners()');
 select pg_temp.check((select count(*) from ride_driver(:'rid')) = 0, 'strangers get nothing from ride_driver()');
 
-\echo '=== Admin keeps full access ==='
+\echo '=== Admins read through the admin functions only (since 017) ==='
 set request.uid = '00000000-0000-0000-0000-00000000000a';
-select pg_temp.check((select count(*) from drivers) = 2 and (select count(*) from rides) = 1 and (select count(*) from profiles) = 5, 'admin reads all drivers, rides and profiles');
+select pg_temp.check((select count(*) from drivers) = 0 and (select count(*) from rides) = 0 and (select count(*) from profiles) = 1, 'admin reads no raw drivers or rides, only her own profile');
 
 \echo '=== Drivers still manage their own data ==='
 set request.uid = '00000000-0000-0000-0000-00000000000c';

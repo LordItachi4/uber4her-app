@@ -304,7 +304,31 @@ a.adm-kpi:hover { border-color:${t.primary}; }
   .adm-hide-sm { display:none; }
   .adm-sos { padding:10px 16px; flex-wrap:wrap; }
 }
+/* Live Operations (Task A7) */
+.adm-live-kpis { grid-template-columns:repeat(5, minmax(0,1fr)); }
+.adm-live { display:grid; grid-template-columns:minmax(0,1fr) 380px; gap:20px; align-items:start; }
+.adm-live-map { padding:16px; }
+.adm-live-side { padding:8px 16px 16px; }
+.adm-live-list { max-height:560px; overflow-y:auto; }
+.adm-live-items { list-style:none; margin:0; padding:0; }
+.adm-live-item { appearance:none; display:flex; flex-direction:column; gap:4px; width:100%; text-align:left; background:#fff; border:1px solid ${t.line};
+  border-radius:8px; padding:10px 12px; margin-bottom:8px; cursor:pointer; font:inherit; color:inherit; transition:border-color 150ms ease-out, background 150ms ease-out; }
+.adm-live-item:hover { border-color:${t.primary}; }
+.adm-live-item.adm-active { border-color:${t.primary}; background:${t.primarySoft}; }
+.adm-live-item.adm-warn { border-left:4px solid ${t.warning}; }
+.adm-live-top { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.adm-live-line { font-size:14px; }
+.adm-live-meta { font-size:13px; color:${t.muted}; }
+.adm-drawer { padding:8px 0 4px; animation:adm-slide 200ms ease-out; }
+.adm-drawer-head { display:flex; align-items:center; margin:0 0 12px -14px; }
+.adm-drawer-links { display:flex; flex-direction:column; gap:8px; margin-top:16px; font-size:14px; align-items:flex-start; }
+.adm-drawer-links a { color:${t.primary}; font-weight:500; }
+.adm-dl-tight { grid-template-columns:110px minmax(0,1fr); }
+@keyframes adm-slide { from { transform:translateX(24px); opacity:0; } to { transform:none; opacity:1; } }
+@media (max-width:1279px) { .adm-live-kpis { grid-template-columns:repeat(3, minmax(0,1fr)); } }
+@media (max-width:1100px) { .adm-live { grid-template-columns:minmax(0,1fr); } .adm-live-list { max-height:none; } }
+@media (max-width:767px) { .adm-live-kpis { grid-template-columns:minmax(0,1fr) minmax(0,1fr); } }
 @media (prefers-reduced-motion: reduce) {
-  .adm-root *, .adm-overlay, .adm-dialog, .adm-popover { animation:none !important; transition:none !important; }
+  .adm-root *, .adm-overlay, .adm-dialog, .adm-popover, .adm-drawer { animation:none !important; transition:none !important; }
 }
 `;
