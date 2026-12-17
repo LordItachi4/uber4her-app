@@ -90,7 +90,8 @@ select pg_temp.check((select status from drivers where id = '00000000-0000-0000-
 select pg_temp.check(exists (select 1 from admin_audit_log where action = 'driver.status'
   and admin_id = '00000000-0000-0000-0000-00000000000a' and admin_role = 'owner'
   and changes -> 'status' = '{"from": "pending", "to": "approved"}'::jsonb), 'driver approval is logged with who and what');
-update incidents set resolved = true;
+-- Since 014, incidents are closed through admin_incident_update (direct admin updates are refused).
+select admin_incident_update((select id from incidents limit 1), 'close', 'Spoke to the rider, all fine', null, 'safe');
 select pg_temp.check(exists (select 1 from admin_audit_log where action = 'incident.update'
   and changes -> 'resolved' ->> 'to' = 'true'), 'resolving an incident is logged');
 -- A reason set by an admin function is stored with the change.

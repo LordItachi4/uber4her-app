@@ -11,7 +11,8 @@ const ADMIN_ONLY = [
   'Set up your authenticator', // MFA screen
   'No data for this period', // overview charts
   'Current admin tools', // sidebar
-  'Mark resolved', // classic alerts
+  'Search by booking code or name', // safety list
+  'Nobody has taken this SOS on yet', // incident page
   'Cannot be approved yet', // driver page
   'Search by name, number plate or permit number', // drivers list
   'Payment not confirmed', // classic finance

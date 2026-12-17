@@ -9,23 +9,27 @@ type Props = {
   message: string; // says exactly what will happen
   confirmLabel: string;
   danger?: boolean;
-  reason?: { label: string; minLength?: number }; // ask for a written reason
-  onConfirm: (reason: string) => Promise<void> | void;
+  reason?: { label: string; minLength?: number; multiline?: boolean; hint?: string }; // ask for a written reason
+  choice?: { label: string; options: { value: string; label: string }[] }; // ask to pick one (required)
+  onConfirm: (reason: string, choice: string) => Promise<void> | void;
   onClose: () => void;
 };
 
-export function ConfirmDialog({ open, title, message, confirmLabel, danger, reason, onConfirm, onClose }: Props) {
+export function ConfirmDialog({ open, title, message, confirmLabel, danger, reason, choice, onConfirm, onClose }: Props) {
   const [text, setText] = useState('');
+  const [picked, setPicked] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [touched, setTouched] = useState(false);
   const cancelRef = useRef<HTMLButtonElement>(null);
   const min = reason?.minLength ?? 5;
   const reasonError = reason && text.trim().length < min ? `Write at least ${min} characters.` : null;
+  const choiceError = choice && !picked ? `Choose ${choice.label.toLowerCase()}.` : null;
 
   useEffect(() => {
     if (!open) return;
     setText('');
+    setPicked('');
     setError(null);
     setTouched(false);
     cancelRef.current?.focus();
@@ -39,11 +43,11 @@ export function ConfirmDialog({ open, title, message, confirmLabel, danger, reas
 
   async function run() {
     setTouched(true);
-    if (reasonError) return;
+    if (reasonError || choiceError) return;
     setBusy(true);
     setError(null);
     try {
-      await onConfirm(text.trim());
+      await onConfirm(text.trim(), picked);
       onClose();
     } catch (e) {
       setError(errorText(e));
@@ -58,11 +62,28 @@ export function ConfirmDialog({ open, title, message, confirmLabel, danger, reas
         <h3 id="adm-dlg-title">{title}</h3>
         <p id="adm-dlg-msg">{message}</p>
         {error ? <div className="adm-alert adm-alert-error" role="alert">{error}</div> : null}
+        {choice ? (
+          <div className="adm-field">
+            <label htmlFor="adm-dlg-choice">{choice.label}</label>
+            <select id="adm-dlg-choice" className="adm-input" value={picked} onChange={(e) => setPicked(e.target.value)}
+              aria-invalid={touched && !!choiceError}>
+              <option value="">Choose…</option>
+              {choice.options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+            </select>
+            {touched && choiceError ? <span className="adm-field-error">{choiceError}</span> : null}
+          </div>
+        ) : null}
         {reason ? (
           <div className="adm-field">
             <label htmlFor="adm-dlg-reason">{reason.label}</label>
-            <input id="adm-dlg-reason" className="adm-input" value={text} onChange={(e) => setText(e.target.value)}
-              aria-invalid={touched && !!reasonError} onBlur={() => setTouched(true)} />
+            {reason.multiline ? (
+              <textarea id="adm-dlg-reason" className="adm-input adm-textarea" rows={3} value={text} onChange={(e) => setText(e.target.value)}
+                aria-invalid={touched && !!reasonError} onBlur={() => setTouched(true)} maxLength={1000} />
+            ) : (
+              <input id="adm-dlg-reason" className="adm-input" value={text} onChange={(e) => setText(e.target.value)}
+                aria-invalid={touched && !!reasonError} onBlur={() => setTouched(true)} />
+            )}
+            {reason.hint ? <span className="adm-field-hint">{reason.hint}</span> : null}
             {touched && reasonError ? <span className="adm-field-error">{reasonError}</span> : null}
           </div>
         ) : null}

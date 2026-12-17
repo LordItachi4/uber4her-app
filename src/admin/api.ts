@@ -16,17 +16,6 @@ export async function whoami(): Promise<WhoAmI> {
   return data as WhoAmI;
 }
 
-/** Number of SOS alerts not yet resolved. Needs the safety.view permission (the database checks is_admin()). */
-export async function openSosCount(): Promise<number> {
-  const { count, error } = await supabase
-    .from('incidents')
-    .select('id', { count: 'exact', head: true })
-    .eq('kind', 'sos')
-    .eq('resolved', false);
-  if (error) throw error;
-  return count ?? 0;
-}
-
 // ---------- Overview (Task A2, supabase/migrations/012_admin_overview.sql) ----------
 
 /** Fields a role may not see are absent (undefined), never zero. */
@@ -173,6 +162,133 @@ export async function setDriverStatus(id: string, status: DriverStatus, reason: 
 /** The full ID number or phone number. Every call is written to the audit log with the reason. */
 export async function revealDriver(id: string, field: 'id_number' | 'phone', reason: string): Promise<string | null> {
   const { data, error } = await supabase.rpc('admin_reveal_driver', { p_driver: id, p_field: field, p_reason: reason });
+  if (error) throw error;
+  return (data as string | null) ?? null;
+}
+
+// ---------- Safety & Incidents (Task A4, supabase/migrations/014_admin_safety.sql) ----------
+
+export type IncidentTab = 'open' | 'mine' | 'closed' | 'all';
+export type IncidentKind = 'sos' | 'report';
+export type IncidentStatus = 'open' | 'in_progress' | 'closed';
+export type IncidentOutcome = 'safe' | 'police' | 'driver_suspended' | 'false_alarm' | 'other';
+
+export const OUTCOME_LABEL: Record<IncidentOutcome, string> = {
+  safe: 'Rider or driver safe',
+  police: 'Police involved',
+  driver_suspended: 'Driver suspended',
+  false_alarm: 'False alarm',
+  other: 'Other',
+};
+
+export type IncidentRow = {
+  id: string;
+  kind: IncidentKind;
+  status: IncidentStatus;
+  created_at: string;
+  updated_at: string;
+  reporter_name: string;
+  reporter_role: 'rider' | 'driver' | 'admin';
+  ride_code: string | null;
+  assigned_to: string | null;
+  assigned_name: string | null;
+  outcome: IncidentOutcome | null;
+  has_location: boolean;
+  description: string | null;
+};
+
+export type SosAlert = { id: string; reporter_name: string | null; created_at: string };
+
+export type IncidentList = {
+  rows: IncidentRow[];
+  total: number;
+  page: number;
+  per_page: number;
+  counts: Record<IncidentTab, number>;
+  sos_alerts: SosAlert[]; // SOS nobody has taken on yet, newest first (at most 5)
+  sos_alert_count: number;
+};
+
+type Person = { id: string; name: string; phone_masked: string | null };
+
+export type IncidentDetail = {
+  id: string;
+  kind: IncidentKind;
+  status: IncidentStatus;
+  description: string | null;
+  lat: number | null;
+  lng: number | null;
+  created_at: string;
+  updated_at: string;
+  outcome: IncidentOutcome | null;
+  closed_at: string | null;
+  assigned_to: string | null;
+  assigned_name: string | null;
+  reporter: Person & { role: 'rider' | 'driver' | 'admin' };
+  ride: null | {
+    id: string;
+    code: string;
+    status: string;
+    pickup_text: string;
+    pickup_lat: number | null;
+    pickup_lng: number | null;
+    dropoff_text: string;
+    dropoff_lat: number | null;
+    dropoff_lng: number | null;
+    created_at: string;
+    accepted_at: string | null;
+    started_at: string | null;
+    completed_at: string | null;
+    passenger_count: number;
+    rider: Person;
+    driver: (Person & { car: string; plate: string | null }) | null;
+    trusted_contact_name: string | null;
+    trusted_contact_phone_masked: string | null;
+  };
+  timeline: { at: string; kind: 'note' | 'status' | 'assign'; body: string; by: string }[];
+  handlers: { id: string; name: string }[]; // who it can be assigned to (empty for roles that cannot act)
+};
+
+export type IncidentContact = 'reporter' | 'rider' | 'driver' | 'trusted_contact';
+
+export async function incidentsList(tab: IncidentTab, kind: IncidentKind | null, search: string, page: number): Promise<IncidentList> {
+  const { data, error } = await supabase.rpc('admin_incidents_list', { p_tab: tab, p_kind: kind, p_search: search || null, p_page: page });
+  if (error) throw error;
+  return data as IncidentList;
+}
+
+/** SOS alerts nobody has taken on yet, for the banner on every admin page. */
+export async function sosAlerts(): Promise<{ alerts: SosAlert[]; count: number }> {
+  const d = await incidentsList('open', 'sos', '', 1);
+  return { alerts: d.sos_alerts, count: d.sos_alert_count };
+}
+
+export async function incidentDetail(id: string): Promise<IncidentDetail> {
+  const { data, error } = await supabase.rpc('admin_incident_detail', { p_incident: id });
+  if (error) throw error;
+  return data as IncidentDetail;
+}
+
+/** Take on, assign, close (with an outcome) or reopen. Each step goes into the case timeline and the audit log. */
+export async function updateIncident(
+  id: string,
+  action: 'take' | 'assign' | 'close' | 'reopen',
+  opts: { note?: string; assignee?: string; outcome?: IncidentOutcome } = {},
+): Promise<void> {
+  const { error } = await supabase.rpc('admin_incident_update', {
+    p_incident: id, p_action: action, p_note: opts.note || null, p_assignee: opts.assignee ?? null, p_outcome: opts.outcome ?? null,
+  });
+  if (error) throw error;
+}
+
+export async function addIncidentNote(id: string, note: string): Promise<void> {
+  const { error } = await supabase.rpc('admin_incident_add_note', { p_incident: id, p_note: note });
+  if (error) throw error;
+}
+
+/** A full phone number. Every call is written to the audit log with the reason. */
+export async function revealIncidentContact(id: string, who: IncidentContact, reason: string): Promise<string | null> {
+  const { data, error } = await supabase.rpc('admin_reveal_incident_contact', { p_incident: id, p_who: who, p_reason: reason });
   if (error) throw error;
   return (data as string | null) ?? null;
 }

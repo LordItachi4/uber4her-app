@@ -52,8 +52,8 @@ writeFileSync(join(outDir, 'index.html'), html);
 if (isPublic) {
   // GitHub Pages serves 404.html for screen paths like /uber4her-demo/rider, so reloads keep working.
   // The demo's 404 page also sends reloads of live-app screens back to the live app.
-  // A reload of an admin driver page (/app/admin/drivers/<id>) goes to the Drivers list, which opens that driver.
-  const toLive = `<script>if(location.pathname.indexOf('/uber4her-demo/app/')===0&&!${isLive}){var m=location.pathname.match(/^\\/uber4her-demo\\/app\\/admin\\/drivers\\/([0-9a-f-]{36})\\/?$/);location.replace(m?'/uber4her-demo/app/admin/drivers/?open='+m[1]:'/uber4her-demo/app/')}</script>`;
+  // A reload of an admin driver or incident page (/app/admin/drivers/<id>, /app/admin/safety/<id>) goes to its list, which opens it.
+  const toLive = `<script>if(location.pathname.indexOf('/uber4her-demo/app/')===0&&!${isLive}){var m=location.pathname.match(/^\\/uber4her-demo\\/app\\/admin\\/(drivers|safety)\\/([0-9a-f-]{36})\\/?$/);location.replace(m?'/uber4her-demo/app/admin/'+m[1]+'/?open='+m[2]:'/uber4her-demo/app/')}</script>`;
   writeFileSync(join(outDir, '404.html'), isLive ? html : html.replace('<head>', '<head>' + toLive));
   writeFileSync(join(outDir, '.nojekyll'), '');
   // GitHub Pages uses only the site's top-level 404.html, which sends every unknown /app/... path to the app's

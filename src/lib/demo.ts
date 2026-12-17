@@ -122,7 +122,18 @@ const db: Tables = {
     { id: 'rt-1', ride_id: 'r-past', rater_id: IDS.maria, ratee_id: IDS.anna, stars: 5, comment: null, created_at: ago(60 * 25) },
     { id: 'rt-2', ride_id: 'r-past', rater_id: IDS.anna, ratee_id: IDS.maria, stars: 5, comment: 'On time and friendly', created_at: ago(60 * 25) },
   ],
-  incidents: [],
+  // Sample incidents for the admin Safety page (Task A4): one SOS nobody has taken on, one report being handled, one closed.
+  incidents: [
+    { id: 'i-sos', ride_id: 'r-open', reporter_id: IDS.ndapewa, kind: 'sos', description: 'SOS during ride B4M9XT',
+      lat: -22.6138, lng: 17.0868, resolved: false, status: 'open', assigned_to: null, outcome: null, closed_at: null,
+      created_at: ago(4), updated_at: ago(4) },
+    { id: 'i-rep1', ride_id: 'r-past', reporter_id: IDS.anna, kind: 'report', description: 'Problem reported after ride K7Q2ZD',
+      lat: null, lng: null, resolved: false, status: 'in_progress', assigned_to: IDS.admin, outcome: null, closed_at: null,
+      created_at: ago(60 * 20), updated_at: ago(60 * 19) },
+    { id: 'i-rep2', ride_id: 'r-past', reporter_id: IDS.maria, kind: 'report', description: 'Problem reported after ride K7Q2ZD',
+      lat: null, lng: null, resolved: true, status: 'closed', assigned_to: IDS.admin, outcome: 'safe', closed_at: ago(60 * 22),
+      created_at: ago(60 * 25), updated_at: ago(60 * 22) },
+  ],
   push_tokens: [],
   pricing_config: [{ id: 1, ...nowCfg(), updated_at: ago(60 * 24 * 3), updated_by: null }],
   pricing_config_history: [{ id: 1, version: 1, settings: { ...nowCfg() }, changed_by: null, changed_at: ago(60 * 24 * 3) }],
@@ -309,7 +320,9 @@ class Query implements PromiseLike<any> {
         } else if (t === 'push_tokens') {
           r.user_id = me;
         } else if (t === 'incidents') {
-          Object.assign(r, { id: uid(), resolved: false, created_at: new Date().toISOString(), reporter_id: me });
+          const now = new Date().toISOString();
+          Object.assign(r, { id: uid(), resolved: false, status: 'open', assigned_to: null, outcome: null, closed_at: null,
+            created_at: now, updated_at: now, reporter_id: me });
         }
         (db[t] as Row[]).push(r);
         emit(t, 'INSERT', r);
@@ -580,6 +593,114 @@ function adminDrivers(name: string, args: Row) {
   return { data: field === 'id_number' ? d.id_number ?? null : p.phone ?? null, error: null };
 }
 
+// ---------- Admin Safety & Incidents (014_admin_safety.sql), mirrored for the preview. Sample data only. ----------
+const demoNotes: { incident_id: string; kind: 'note' | 'status' | 'assign'; body: string; by: string; at: string }[] = [
+  { incident_id: 'i-rep1', kind: 'assign', body: 'Admin took this on', by: 'Admin', at: ago(60 * 19) },
+  { incident_id: 'i-rep1', kind: 'note', body: 'Anna says the driver took a longer route than the app showed. Asked Maria for her side.', by: 'Admin', at: ago(60 * 18) },
+  { incident_id: 'i-rep2', kind: 'assign', body: 'Admin took this on', by: 'Admin', at: ago(60 * 24) },
+  { incident_id: 'i-rep2', kind: 'status', body: 'Closed: Rider or driver safe: Maria reported a rude passenger at drop-off. Spoke to both, no further action.', by: 'Admin', at: ago(60 * 22) },
+];
+const OUTCOMES: Record<string, string> = { safe: 'Rider or driver safe', police: 'Police involved', driver_suspended: 'Driver suspended', false_alarm: 'False alarm', other: 'Other' };
+function adminSafety(name: string, args: Row) {
+  const perms: string[] = OWNER_PERMISSIONS; // the demo admin is an owner
+  const need = (p: string) => perms.includes(p);
+  if (!need('safety.view')) return err('Admins only');
+  const nameOf = (id?: string | null) => (id ? profileOf(id)?.full_name ?? null : null);
+  if (name === 'admin_incidents_list') {
+    const tab = String(args.p_tab ?? 'open');
+    if (!['open', 'mine', 'closed', 'all'].includes(tab)) return err('Unknown tab');
+    const kind = args.p_kind ?? null;
+    const q = String(args.p_search ?? '').trim().toLowerCase();
+    const page = Math.max(1, Number(args.p_page) || 1);
+    const inTab = (i: Row, k: string) => (k === 'open' ? i.status !== 'closed' : k === 'mine' ? i.status !== 'closed' && i.assigned_to === me
+      : k === 'closed' ? i.status === 'closed' : true);
+    const ofKind = db.incidents.filter((i) => !kind || i.kind === kind);
+    const match = ofKind.filter((i) => inTab(i, tab)).filter((i) => {
+      if (!q) return true;
+      const code = db.rides.find((r) => r.id === i.ride_id)?.code ?? '';
+      return (nameOf(i.reporter_id) ?? '').toLowerCase().includes(q) || code.toLowerCase().includes(q);
+    }).sort((a, b) => (tab === 'open' ? Number(b.kind === 'sos') - Number(a.kind === 'sos') || Number(b.status === 'open') - Number(a.status === 'open') : 0)
+      || new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+    const rows = match.slice((page - 1) * 25, page * 25).map((i) => ({
+      id: i.id, kind: i.kind, status: i.status, created_at: i.created_at, updated_at: i.updated_at,
+      reporter_name: nameOf(i.reporter_id), reporter_role: profileOf(i.reporter_id)?.role ?? 'rider',
+      ride_code: db.rides.find((r) => r.id === i.ride_id)?.code ?? null, assigned_to: i.assigned_to, assigned_name: nameOf(i.assigned_to),
+      outcome: i.outcome, has_location: i.lat != null && i.lng != null, description: i.description }));
+    const alerts = db.incidents.filter((i) => i.kind === 'sos' && i.status === 'open')
+      .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+    return { data: { rows, total: match.length, page, per_page: 25,
+      counts: { open: ofKind.filter((i) => inTab(i, 'open')).length, mine: ofKind.filter((i) => inTab(i, 'mine')).length,
+        closed: ofKind.filter((i) => inTab(i, 'closed')).length, all: ofKind.length },
+      sos_alerts: alerts.slice(0, 5).map((i) => ({ id: i.id, reporter_name: firstName(nameOf(i.reporter_id)), created_at: i.created_at })),
+      sos_alert_count: alerts.length }, error: null };
+  }
+  const i = db.incidents.find((x) => x.id === args.p_incident);
+  if (!i) return err('Incident not found');
+  const r = db.rides.find((x) => x.id === i.ride_id);
+  const person = (id?: string | null) => (id ? { id, name: nameOf(id), phone_masked: maskPhone(profileOf(id)?.phone) } : null);
+  if (name === 'admin_incident_detail') {
+    const car = r?.driver_id ? db.drivers.find((d) => d.id === r.driver_id) : null;
+    return { data: {
+      id: i.id, kind: i.kind, status: i.status, description: i.description, lat: i.lat, lng: i.lng, created_at: i.created_at,
+      updated_at: i.updated_at, outcome: i.outcome, closed_at: i.closed_at, assigned_to: i.assigned_to, assigned_name: nameOf(i.assigned_to),
+      reporter: { ...person(i.reporter_id), role: profileOf(i.reporter_id)?.role ?? 'rider' },
+      ride: !r ? null : {
+        id: r.id, code: r.code, status: r.status, pickup_text: r.pickup_text, pickup_lat: r.pickup_lat, pickup_lng: r.pickup_lng,
+        dropoff_text: r.dropoff_text, dropoff_lat: r.dropoff_lat, dropoff_lng: r.dropoff_lng, created_at: r.created_at,
+        accepted_at: (r as Row).accepted_at ?? null, started_at: (r as Row).started_at ?? null, completed_at: r.completed_at ?? null,
+        passenger_count: r.passengers.length, rider: person(r.rider_id),
+        driver: car ? { ...person(car.id), car: `${car.car_colour} ${car.car_make}`, plate: car.plate } : null,
+        trusted_contact_name: r.trusted_contact_name ?? null, trusted_contact_phone_masked: maskPhone(r.trusted_contact_phone) },
+      timeline: demoNotes.filter((n) => n.incident_id === i.id).slice().reverse().map(({ at, kind, body, by }) => ({ at, kind, body, by })),
+      handlers: need('safety.manage') ? [{ id: IDS.admin, name: nameOf(IDS.admin) }] : [],
+    }, error: null };
+  }
+  const note = String(args.p_note ?? args.p_reason ?? '').trim();
+  const by = firstName(profileOf(me)?.full_name) ?? 'Admin';
+  const save = (kind: 'note' | 'status' | 'assign', body: string) => demoNotes.push({ incident_id: i.id, kind, body, by, at: new Date().toISOString() });
+  if (name === 'admin_incident_add_note') {
+    if (!need('safety.manage')) return err('Your role cannot do this');
+    if (note.length < 3) return err('Write a note of at least 3 characters');
+    save('note', note);
+    return { data: { id: demoNotes.length }, error: null };
+  }
+  if (name === 'admin_incident_update') {
+    if (!need('safety.manage')) return err('Your role cannot do this');
+    const action = String(args.p_action);
+    const now = new Date().toISOString();
+    if (action === 'take' || action === 'assign') {
+      if (i.status === 'closed') return err('This incident is closed. Reopen it first');
+      const who = action === 'take' ? me : args.p_assignee;
+      if (who !== IDS.admin) return err('That person cannot handle incidents');
+      if (i.assigned_to === who) return err(`${firstName(nameOf(who))} is already handling this`);
+      Object.assign(i, { assigned_to: who, status: 'in_progress', updated_at: now });
+      const line = action === 'take' ? `${firstName(nameOf(who))} took this on` : `Assigned to ${firstName(nameOf(who))}`;
+      save('assign', note ? `${line}: ${note}` : line);
+    } else if (action === 'close') {
+      if (i.status === 'closed') return err('This incident is already closed');
+      if (!OUTCOMES[args.p_outcome]) return err('Choose an outcome');
+      if (note.length < 10) return err('Write a note of at least 10 characters');
+      Object.assign(i, { status: 'closed', resolved: true, outcome: args.p_outcome, closed_at: now, updated_at: now });
+      save('status', `Closed: ${OUTCOMES[args.p_outcome]}: ${note}`);
+    } else if (action === 'reopen') {
+      if (i.status !== 'closed') return err('This incident is not closed');
+      if (note.length < 10) return err('Write a reason of at least 10 characters');
+      Object.assign(i, { status: i.assigned_to ? 'in_progress' : 'open', resolved: false, outcome: null, closed_at: null, updated_at: now });
+      save('status', `Reopened: ${note}`);
+    } else return err('Unknown action');
+    emit('incidents', 'UPDATE', i);
+    return { data: { id: i.id, status: i.status, assigned_to: i.assigned_to, outcome: i.outcome }, error: null };
+  }
+  // admin_reveal_incident_contact
+  const who = String(args.p_who);
+  if (!['reporter', 'rider', 'driver', 'trusted_contact'].includes(who)) return err('Unknown contact');
+  if (!need('reveal.contact')) return err('Your role cannot see this');
+  if (note.length < 10) return err('Write a reason of at least 10 characters');
+  const phone = who === 'reporter' ? profileOf(i.reporter_id)?.phone : who === 'rider' ? profileOf(r?.rider_id ?? null)?.phone
+    : who === 'driver' ? profileOf(r?.driver_id ?? null)?.phone : r?.trusted_contact_phone;
+  return { data: phone ?? null, error: null };
+}
+
 const OWNER_PERMISSIONS = [
   'overview.view', 'live.view', 'rides.view', 'rides.cancel', 'people.view', 'drivers.review', 'drivers.suspend', 'users.block',
   'reveal.driver_docs', 'reveal.contact', 'safety.view', 'safety.manage', 'finance.view', 'finance.mark_paid', 'analytics.view',
@@ -632,6 +753,7 @@ function adminRpc(name: string, args: Row) {
   }
   if (name === 'admin_drivers_list' || name === 'admin_driver_detail' || name === 'admin_set_driver_status' || name === 'admin_reveal_driver')
     return adminDrivers(name, args);
+  if (name.startsWith('admin_incident') || name === 'admin_reveal_incident_contact') return adminSafety(name, args);
   if (name === 'admin_recent_activity') {
     const n = Math.min(Math.max(Number(args.p_limit) || 20, 1), 100);
     const trip = (r: Ride) => [r.pickup_area ?? 'pickup', r.dropoff_area ?? 'drop-off'].join(' to ');
