@@ -12,7 +12,8 @@ const ADMIN_ONLY = [
   'No data for this period', // overview charts
   'Current admin tools', // sidebar
   'Mark resolved', // classic alerts
-  'Cannot approve yet', // classic driver checks
+  'Cannot be approved yet', // driver page
+  'Search by name, number plate or permit number', // drivers list
   'Payment not confirmed', // classic finance
 ];
 

@@ -85,7 +85,7 @@ select pg_temp.check(admin_can('audit.view') and admin_can('admins.manage') and 
 select pg_temp.check((admin_whoami() ->> 'mfa_done')::boolean and admin_whoami() ->> 'role' = 'owner', 'whoami after MFA');
 select pg_temp.check((select count(*) from drivers) = 1, 'owner with MFA reads drivers');
 select pg_temp.check((select count(*) from admin_members) = 3, 'owner reads all admin members');
-update drivers set status = 'approved', admin_note = 'Met in person' where id = '00000000-0000-0000-0000-00000000000c';
+select admin_set_driver_status('00000000-0000-0000-0000-00000000000c', 'approved', 'Met in person at the office');
 select pg_temp.check((select status from drivers where id = '00000000-0000-0000-0000-00000000000c') = 'approved', 'owner approves a driver');
 select pg_temp.check(exists (select 1 from admin_audit_log where action = 'driver.status'
   and admin_id = '00000000-0000-0000-0000-00000000000a' and admin_role = 'owner'

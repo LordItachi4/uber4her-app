@@ -1,12 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Text, View } from 'react-native';
-import { Button, Card, Choice, colors, Field, Note, Row, s } from '../../components/ui';
+import { Button, Card, Choice, colors, Note, Row, s } from '../../components/ui';
 import { openLink, showDialog } from '../../lib/dialog';
 import { errorText, supabase } from '../../lib/supabase';
 import { RatingBadge } from '../../components/Stars';
 import { PricingAdmin } from '../../components/PricingAdmin';
-import { DriverPhoto } from '../../components/DriverPhoto';
-import { ageOn, approvalProblems, clearanceTooOld, idBirthDate } from '../../lib/driverChecks';
 import { PASSENGER_LABEL, STATUS_LABEL, type Driver, type Profile, type Ride } from '../../lib/types';
 
 type Incident = {
@@ -21,10 +19,11 @@ type Incident = {
   created_at: string;
 };
 
-type Tab = 'alerts' | 'drivers' | 'rides' | 'pricing';
+type Tab = 'alerts' | 'rides' | 'pricing';
 
 // Today's admin tools (moved here unchanged from src/app/admin/index.tsx in Task A1). They stay available
-// inside the new dashboard until the Drivers, Safety, Rides, Finance and Settings pages replace them.
+// inside the new dashboard until the Safety, Rides, Finance and Settings pages replace them.
+// The Drivers tab moved to the Drivers page in Task A3 (admins can no longer edit the drivers table directly).
 // Their changes are recorded in admin_audit_log by database triggers (011_admin_foundation.sql).
 export default function ClassicAdmin() {
   const [tab, setTab] = useState<Tab>('alerts');
@@ -62,15 +61,12 @@ export default function ClassicAdmin() {
     };
   }, [load]);
 
-  const pending = drivers.filter((d) => d.status === 'pending').length;
-
   return (
     <View style={{ maxWidth: 880, gap: 4 }}>
-      <Note tone="info">These are the admin tools from the phone app, kept here until the new pages replace them. Every change you make is recorded in the audit log.</Note>
+      <Note tone="info">These are the admin tools from the phone app, kept here until the new pages replace them. Drivers now have their own page in the sidebar. Every change you make is recorded in the audit log.</Note>
       <Choice<Tab>
         options={[
           { value: 'alerts', label: `Alerts (${incidents.length})` },
-          { value: 'drivers', label: `Drivers${pending ? ` (${pending} to check)` : ''}` },
           { value: 'rides', label: 'Rides' },
           { value: 'pricing', label: 'Pricing' },
         ]}
@@ -116,17 +112,6 @@ export default function ClassicAdmin() {
         </>
       )}
 
-      {tab === 'drivers' && (
-        <>
-          {drivers.length === 0 && <Text style={s.p}>No driver applications yet.</Text>}
-          {[...drivers]
-            .sort((a, b) => Number(b.status === 'pending') - Number(a.status === 'pending'))
-            .map((d) => (
-              <DriverCard key={d.id} driver={d} person={people[d.id]} onChange={load} />
-            ))}
-        </>
-      )}
-
       {tab === 'rides' &&
         rides.map((r) => (
           <Card key={r.id}>
@@ -159,66 +144,6 @@ export default function ClassicAdmin() {
   );
 }
 
-function DriverCard({ driver: d, person, onChange }: { driver: Driver; person?: Profile; onChange: () => void }) {
-  const [note, setNote] = useState(d.admin_note ?? '');
-  const [busy, setBusy] = useState(false);
-  const today = new Date().toISOString().slice(0, 10);
-  const expired = (v: string) => v < today;
-  const problems = approvalProblems(d);
-  const dateRow = (label: string, v: string) => (
-    <Row label={label} value={<Text style={{ color: expired(v) ? colors.danger : colors.ink }}>{v}{expired(v) ? ' (expired)' : ''}</Text>} />
-  );
-
-  async function setStatus(status: Driver['status']) {
-    setBusy(true);
-    const { error } = await supabase.from('drivers').update({ status, admin_note: note.trim() || null }).eq('id', d.id);
-    setBusy(false);
-    if (error) showDialog('Could not update', errorText(error));
-    onChange();
-  }
-
-  return (
-    <Card>
-      <View style={{ flexDirection: 'row', gap: 12, alignItems: 'center', marginBottom: 6 }}>
-        <DriverPhoto path={d.selfie_path} name={person?.full_name} size={72} />
-        <View style={{ flex: 1 }}>
-          <Text style={{ fontWeight: '700', color: colors.ink }}>
-            {person?.full_name ?? '…'} · {d.status}
-            {d.is_online ? ' · online' : ''}
-          </Text>
-          <Text style={s.hint}>{d.selfie_path ? `Selfie taken ${d.selfie_at ? new Date(d.selfie_at).toLocaleDateString() : ''}` : 'No selfie yet'}</Text>
-        </View>
-      </View>
-      {person && <Row label="Phone" value={person.phone} />}
-      {person && <Row label="Rating" value={<RatingBadge avg={person.rating_avg} count={person.rating_count} />} />}
-      <Row label="ID number" value={d.id_number ? `${d.id_number}${idBirthDate(d.id_number) ? ` (age ${ageOn(idBirthDate(d.id_number)!)})` : ''}` : 'Not given'} />
-      {d.licence_expiry ? dateRow("Driver's licence expiry", d.licence_expiry) : <Row label="Driver's licence expiry" value="Not given" />}
-      <Row label="Car" value={`${d.car_colour} ${d.car_make}, ${d.plate}`} />
-      <Row label="Permit no." value={d.permit_number} />
-      {dateRow('Permit expiry', d.permit_expiry)}
-      {dateRow('PrDP expiry', d.prdp_expiry)}
-      {dateRow('Roadworthy expiry', d.roadworthy_expiry)}
-      {dateRow('Insurance expiry', d.insurance_expiry)}
-      <Row
-        label="Police clearance"
-        value={<Text style={{ color: clearanceTooOld(d.police_clearance_date) ? colors.danger : colors.ink }}>{d.police_clearance_date}{clearanceTooOld(d.police_clearance_date) ? ' (over 6 months)' : ''}</Text>}
-      />
-      {d.status === 'pending' && (
-        <Note>Meet her before approving. Check the original ID card (number and face match the selfie), driver's licence, permit, PrDP, roadworthy, insurance and police clearance. Call one reference.</Note>
-      )}
-      <Field label="Note to driver (optional)" value={note} onChangeText={setNote} />
-      {d.status !== 'approved' &&
-        (problems.length === 0 ? (
-          <Button title="Approve" busy={busy} onPress={() => setStatus('approved')} />
-        ) : (
-          <Note tone="error">Cannot approve yet: {problems.join('; ')}.</Note>
-        ))}
-      {d.status !== 'suspended' && <Button title="Suspend" kind="secondary" busy={busy} onPress={() => setStatus('suspended')} />}
-      {d.status === 'suspended' && <Button title="Move back to review" kind="secondary" busy={busy} onPress={() => setStatus('pending')} />}
-    </Card>
-  );
-}
-
 // People with low ratings and trips whose payment was never confirmed.
 function WatchList({ people, rides, onChange }: { people: Profile[]; rides: Ride[]; onChange: () => void }) {
   const low = people.filter((p) => (p.rating_count ?? 0) >= 3 && Number(p.rating_avg) < 3.5);
@@ -232,7 +157,7 @@ function WatchList({ people, rides, onChange }: { people: Profile[]; rides: Ride
           {low.map((p) => (
             <Row key={p.id} label={`${p.full_name} (${p.role})`} value={<RatingBadge avg={p.rating_avg} count={p.rating_count} />} />
           ))}
-          <Text style={s.hint}>Call them to talk it through. You can pause a driver under Drivers.</Text>
+          <Text style={s.hint}>Call them to talk it through. You can suspend a driver on the Drivers page.</Text>
         </Card>
       )}
       {unpaid.length > 0 && (

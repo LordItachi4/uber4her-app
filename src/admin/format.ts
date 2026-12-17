@@ -32,3 +32,12 @@ export function periodRange(key: PeriodKey, now = new Date()): { from: Date; to:
   const days = key === 'today' ? 0 : key === '7d' ? 6 : 29;
   return { from: new Date(midnightLocal - WINDHOEK_OFFSET_MS - days * 86400000), to: now };
 }
+
+/** 17 Dec 2026 (Windhoek time). For dates-only values like "2027-06-30" no time zone shift is applied. */
+export function fullDate(v: string | null | undefined) {
+  if (!v) return '–';
+  const dateOnly = /^\d{4}-\d{2}-\d{2}$/.test(v);
+  return new Date(dateOnly ? `${v}T12:00:00Z` : v).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: dateOnly ? 'UTC' : TZ });
+}
+export const dateTime = (iso: string) =>
+  new Date(iso).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: TZ });
