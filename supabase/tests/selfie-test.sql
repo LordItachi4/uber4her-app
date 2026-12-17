@@ -25,18 +25,20 @@ values ('00000000-0000-0000-0000-0000000000c1','Corolla','White','N 1 W','P','20
 \echo '=== Admin cannot approve without a selfie ==='
 set request.uid = '00000000-0000-0000-0000-0000000000a1';
 \echo 'EXPECT ERROR: approve without selfie'
-update drivers set status = 'approved' where id = '00000000-0000-0000-0000-0000000000c1';
+select admin_set_driver_status('00000000-0000-0000-0000-0000000000c1', 'approved', 'Selfie test approval');
 set request.uid = '00000000-0000-0000-0000-0000000000c1';
 update drivers set selfie_path = '00000000-0000-0000-0000-0000000000c1/selfie.jpg' returning status, selfie_at is not null as stamped;
 set request.uid = '00000000-0000-0000-0000-0000000000a1';
-update drivers set status = 'approved' returning status;
+select admin_set_driver_status('00000000-0000-0000-0000-0000000000c1', 'approved', 'Selfie test approval') is not null as done;
+select status from drivers where id = '00000000-0000-0000-0000-0000000000c1';
 select count(*) as admin_sees_selfie from storage.objects where bucket_id = 'driver-selfies';
 
 \echo '=== New selfie sends her back to review ==='
 set request.uid = '00000000-0000-0000-0000-0000000000c1';
 update drivers set selfie_path = '00000000-0000-0000-0000-0000000000c1/selfie2.jpg' returning status;
 set request.uid = '00000000-0000-0000-0000-0000000000a1';
-update drivers set status = 'approved' returning status;
+select admin_set_driver_status('00000000-0000-0000-0000-0000000000c1', 'approved', 'Selfie test approval') is not null as done;
+select status from drivers where id = '00000000-0000-0000-0000-0000000000c1';
 
 \echo '=== Riders see the selfie only when she offers or drives ==='
 set request.uid = '00000000-0000-0000-0000-0000000000b1';

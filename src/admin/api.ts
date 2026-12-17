@@ -94,3 +94,85 @@ export async function liveMap(): Promise<LiveMapData> {
   if (error) throw error;
   return data as LiveMapData;
 }
+
+// ---------- Drivers (Task A3, supabase/migrations/013_admin_drivers.sql) ----------
+
+export type DriverTab = 'pending' | 'approved' | 'suspended' | 'online';
+export type DriverStatus = 'pending' | 'approved' | 'suspended';
+
+export type DriverRow = {
+  id: string;
+  full_name: string;
+  car_make: string;
+  car_colour: string;
+  plate: string;
+  status: DriverStatus;
+  is_online: boolean;
+  blocked: boolean;
+  selfie_path: string | null;
+  rating_avg: number | null;
+  rating_count: number | null;
+  problems: string[]; // empty = every approval check passes
+  applied_at: string;
+};
+
+export type DriverList = {
+  rows: DriverRow[];
+  total: number;
+  page: number;
+  per_page: number;
+  counts: Record<DriverTab, number>;
+};
+
+export type DriverDocument = { key: string; label: string; date: string | null; kind: 'expiry' | 'issued'; ok: boolean };
+export type DriverReview = { at: string; status: string; note: string | null; by: string };
+
+export type DriverDetail = {
+  id: string;
+  full_name: string;
+  status: DriverStatus;
+  blocked: boolean;
+  is_online: boolean;
+  car_make: string;
+  car_colour: string;
+  plate: string;
+  permit_number: string;
+  selfie_path: string | null;
+  selfie_at: string | null;
+  id_number_masked: string | null; // the full number only comes from revealDriver()
+  phone_masked: string | null;
+  age: number | null;
+  documents: DriverDocument[];
+  problems: string[];
+  trips_completed: number;
+  rating_avg: number | null;
+  rating_count: number | null;
+  applied_at: string;
+  approved_at: string | null;
+  reviews: DriverReview[];
+};
+
+export async function driversList(tab: DriverTab, search: string, page: number): Promise<DriverList> {
+  const { data, error } = await supabase.rpc('admin_drivers_list', { p_tab: tab, p_search: search || null, p_page: page });
+  if (error) throw error;
+  return data as DriverList;
+}
+
+export async function driverDetail(id: string): Promise<DriverDetail> {
+  const { data, error } = await supabase.rpc('admin_driver_detail', { p_driver: id });
+  if (error) throw error;
+  return data as DriverDetail;
+}
+
+/** Approve, suspend or send back to review. The reason is saved in the review history and the audit log. */
+export async function setDriverStatus(id: string, status: DriverStatus, reason: string): Promise<void> {
+  const { error } = await supabase.rpc('admin_set_driver_status', { p_driver: id, p_status: status, p_reason: reason });
+  if (error) throw error;
+}
+
+/** The full ID number or phone number. Every call is written to the audit log with the reason. */
+export async function revealDriver(id: string, field: 'id_number' | 'phone', reason: string): Promise<string | null> {
+  const { data, error } = await supabase.rpc('admin_reveal_driver', { p_driver: id, p_field: field, p_reason: reason });
+  if (error) throw error;
+  return (data as string | null) ?? null;
+}

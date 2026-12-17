@@ -33,14 +33,15 @@ update drivers set approved_by = '00000000-0000-0000-0000-0000000000d2' where id
 
 set request.uid = '00000000-0000-0000-0000-0000000000a9';
 \echo 'EXPECT ERROR: police clearance older than 6 months'
-update drivers set status = 'approved' where id = '00000000-0000-0000-0000-0000000000d1';
+select admin_set_driver_status('00000000-0000-0000-0000-0000000000d1', 'approved', 'Test approval reason');
 \echo 'EXPECT ERROR: under 21'
-update drivers set status = 'approved' where id = '00000000-0000-0000-0000-0000000000d2';
+select admin_set_driver_status('00000000-0000-0000-0000-0000000000d2', 'approved', 'Test approval reason');
 
 set request.uid = '00000000-0000-0000-0000-0000000000d1';
 update drivers set police_clearance_date = current_date - 10 where id = '00000000-0000-0000-0000-0000000000d1';
 set request.uid = '00000000-0000-0000-0000-0000000000a9';
-update drivers set status = 'approved' where id = '00000000-0000-0000-0000-0000000000d1' returning status, approved_by is not null as recorded;
+select admin_set_driver_status('00000000-0000-0000-0000-0000000000d1', 'approved', 'Test approval reason') is not null as done;
+select status, approved_by is not null as recorded from drivers where id = '00000000-0000-0000-0000-0000000000d1';
 select driver_is_eligible('00000000-0000-0000-0000-0000000000d1') as eligible;
 
 \echo 'Expired licence makes her ineligible; new licence date sends her back to review'

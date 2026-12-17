@@ -105,7 +105,9 @@ function Shell({ me }: { me: WhoAmI }) {
   const [confirmOut, setConfirmOut] = useState(false);
   const has = useCallback((...p: Permission[]) => can(me.permissions, p), [me.permissions]);
   const ctx: AdminCtx = { me, can: has, signOut: adminSignOut };
-  const current = NAV.find((n) => `/admin${n.key ? `/${n.key}` : ''}` === path);
+  // The section a page belongs to: /admin/drivers/<id> is still under Drivers.
+  const inSection = (href: string) => path === href || (href !== '/admin' && path.startsWith(`${href}/`));
+  const current = NAV.find((n) => inSection(`/admin${n.key ? `/${n.key}` : ''}`));
   const name = profile?.full_name || session?.user.email || 'Admin';
 
   useEffect(() => setMenuOpen(false), [path]);
@@ -134,7 +136,7 @@ function Shell({ me }: { me: WhoAmI }) {
                     const href = `/admin${n.key ? `/${n.key}` : ''}`;
                     return (
                       <a key={n.key} href={adminHref(href)} onClick={(e) => go(e, href)} className="adm-navitem"
-                        aria-current={path === href ? 'page' : undefined} title={n.label}>
+                        aria-current={inSection(href) ? 'page' : undefined} title={n.label}>
                         <Icon name={n.icon} />
                         <span className="adm-navlabel">{n.label}</span>
                         {!n.built ? <span className="adm-soon">{n.task}</span> : null}

@@ -5,7 +5,7 @@
 import { MAP_CENTER } from './config';
 import { DEFAULT_PRICING, quoteTrip, roundUp, validatePricingConfig, driverEarnings, type PricingConfig } from '../pricing/engine';
 import { canDriverAccept, driverFloor, validateCounter, validatePassengerOffer } from '../pricing/negotiation';
-import { approvalProblems, normalPlate } from './driverChecks';
+import { ageOn, approvalProblems, clearanceTooOld, idBirthDate, normalPlate } from './driverChecks';
 import type { Driver, FareChangeRequest, NegotiationEvent, Passenger, Profile, Rating, Ride, RideOffer } from './types';
 
 type Row = Record<string, any>;
@@ -15,7 +15,7 @@ type Tables = {
 };
 type Listener = { table: string; event: string; col?: string; val?: string; cb: (p: { eventType: string; new: Row }) => void };
 
-const IDS = { anna: 'u-anna', maria: 'u-maria', hilma: 'u-hilma', selma: 'u-selma', admin: 'u-admin', ndapewa: 'u-ndapewa' };
+const IDS = { anna: 'u-anna', maria: 'u-maria', hilma: 'u-hilma', selma: 'u-selma', admin: 'u-admin', ndapewa: 'u-ndapewa', ndeshi: 'u-ndeshi' };
 export const DEMO_ACCOUNTS = [
   { label: 'Rider (Anna)', email: 'anna@demo' },
   { label: 'Driver (Maria)', email: 'maria@demo' },
@@ -30,6 +30,7 @@ function avatar(skin: string, hair: string, top: string) {
 const files: Record<string, string> = {
   'u-maria/selfie-sample.svg': avatar('#8d5a3b', '#1d1512', '#1f6b3a'),
   'u-hilma/selfie-sample.svg': avatar('#6b4128', '#2b1d16', '#36454f'),
+  'u-ndeshi/selfie-sample.svg': avatar('#7a4a2c', '#120d0b', '#8a3b5c'),
 };
 
 const today = new Date();
@@ -65,6 +66,7 @@ const db: Tables = {
     { id: IDS.maria, full_name: 'Maria Nghipandulwa', phone: '+264 81 000 0002', role: 'driver', blocked: false, rating_avg: 4.9, rating_count: 37 },
     { id: IDS.hilma, full_name: 'Hilma Nambahu', phone: '+264 81 000 0006', role: 'driver', blocked: false, rating_avg: 4.6, rating_count: 12 },
     { id: IDS.selma, full_name: 'Selma Iipumbu', phone: '+264 81 000 0003', role: 'driver', blocked: false },
+    { id: IDS.ndeshi, full_name: 'Ndeshi Amutenya', phone: '+264 81 000 0007', role: 'driver', blocked: false },
     { id: IDS.admin, full_name: 'Admin', phone: '+264 81 000 0004', role: 'admin', blocked: false },
   ],
   drivers: [
@@ -85,6 +87,14 @@ const db: Tables = {
       permit_expiry: inYears(1), prdp_expiry: inYears(1), roadworthy_expiry: inYears(1), insurance_expiry: inYears(1),
       police_clearance_date: ago(60 * 24 * 90).slice(0, 10), status: 'pending', admin_note: null, is_online: false,
       lat: null, lng: null, location_at: null, id_number: '96070800419', licence_expiry: inYears(4),
+    },
+    {
+      // Sample applicant whose papers all pass, so the admin preview can show an approval.
+      id: IDS.ndeshi, car_make: 'Suzuki Swift', car_colour: 'Grey', plate: 'N 3391 W', permit_number: 'PPT-61208',
+      permit_expiry: inYears(1), prdp_expiry: inYears(1), roadworthy_expiry: inYears(1), insurance_expiry: inYears(1),
+      police_clearance_date: ago(60 * 24 * 20).slice(0, 10), status: 'pending', admin_note: null, is_online: false,
+      lat: null, lng: null, location_at: null, selfie_path: 'u-ndeshi/selfie-sample.svg', selfie_at: ago(60 * 24 * 4),
+      id_number: '94022800156', licence_expiry: inYears(3),
     },
   ],
   rides: [
@@ -489,6 +499,87 @@ function privacyRpc(name: string, args: Row): { data: unknown; error: null } | n
   return null;
 }
 
+// ---------- Admin Drivers (013_admin_drivers.sql), mirrored for the preview. Sample data only. ----------
+const demoReviews: { driver_id: string; status: string; note: string | null; by: string; at: string }[] = [
+  { driver_id: IDS.maria, status: 'pending', note: null, by: 'The driver', at: ago(60 * 24 * 60) },
+  { driver_id: IDS.maria, status: 'approved', note: 'Met in person, ID and permit match the selfie', by: 'Admin', at: ago(60 * 24 * 58) },
+  { driver_id: IDS.hilma, status: 'pending', note: null, by: 'The driver', at: ago(60 * 24 * 30) },
+  { driver_id: IDS.hilma, status: 'approved', note: 'Checked all papers at the office', by: 'Admin', at: ago(60 * 24 * 28) },
+  { driver_id: IDS.ndeshi, status: 'pending', note: null, by: 'The driver', at: ago(60 * 24 * 4) },
+  { driver_id: IDS.selma, status: 'pending', note: null, by: 'The driver', at: ago(60 * 24 * 2) },
+];
+const appliedAt = (id: string) => demoReviews.find((r) => r.driver_id === id)?.at ?? ago(60 * 24);
+const maskId = (v?: string | null) => (v ? v.slice(0, 6) + '*'.repeat(Math.max(v.length - 6, 0)) : null);
+const maskPhone = (v?: string | null) =>
+  !v ? null : v.length <= 9 ? v.replace(/\d/g, '*') : v.slice(0, 7) + v.slice(7, v.length - 2).replace(/\d/g, '*') + v.slice(-2);
+const onlineNow = (d: Driver) => d.status === 'approved' && d.is_online && d.location_at != null && Date.now() - new Date(d.location_at).getTime() < 5 * 60000;
+function adminDrivers(name: string, args: Row) {
+  const perms: string[] = OWNER_PERMISSIONS; // the demo admin is an owner
+  const need = (p: string) => perms.includes(p);
+  if (name === 'admin_drivers_list') {
+    const tab = String(args.p_tab ?? 'pending');
+    if (!['pending', 'approved', 'suspended', 'online'].includes(tab)) return err('Unknown tab');
+    const q = String(args.p_search ?? '').trim().toLowerCase();
+    const page = Math.max(1, Number(args.p_page) || 1);
+    const match = db.drivers.filter((d) => (tab === 'online' ? onlineNow(d) : d.status === tab)).filter((d) => {
+      if (!q) return true;
+      const p = profileOf(d.id);
+      return (p?.full_name ?? '').toLowerCase().includes(q) || normalPlate(d.plate).includes(normalPlate(q)) || d.permit_number.toLowerCase().includes(q);
+    }).sort((a, b) => (tab === 'pending' ? 1 : -1) * (new Date(appliedAt(a.id)).getTime() - new Date(appliedAt(b.id)).getTime()));
+    const rows = match.slice((page - 1) * 25, page * 25).map((d) => {
+      const p = profileOf(d.id)!;
+      return { id: d.id, full_name: p.full_name, car_make: d.car_make, car_colour: d.car_colour, plate: d.plate, status: d.status,
+        is_online: onlineNow(d), blocked: !!p.blocked, selfie_path: d.selfie_path ?? null, rating_avg: p.rating_avg ?? null,
+        rating_count: p.rating_count ?? 0, problems: approvalProblems(d), applied_at: appliedAt(d.id) };
+    });
+    return { data: { rows, total: match.length, page, per_page: 25, counts: {
+      pending: db.drivers.filter((d) => d.status === 'pending').length, approved: db.drivers.filter((d) => d.status === 'approved').length,
+      suspended: db.drivers.filter((d) => d.status === 'suspended').length, online: db.drivers.filter(onlineNow).length } }, error: null };
+  }
+  const d = db.drivers.find((x) => x.id === args.p_driver);
+  if (!d) return err('Driver not found');
+  const p = profileOf(d.id)!;
+  if (name === 'admin_driver_detail') {
+    const born = idBirthDate(d.id_number);
+    const t = new Date().toISOString().slice(0, 10);
+    const doc = (key: string, label: string, date: string | null | undefined, kind: 'expiry' | 'issued') =>
+      ({ key, label, date: date ?? null, kind, ok: kind === 'issued' ? !clearanceTooOld(date) : !!date && date >= t });
+    return { data: {
+      id: d.id, full_name: p.full_name, status: d.status, blocked: !!p.blocked, is_online: onlineNow(d), car_make: d.car_make, car_colour: d.car_colour,
+      plate: d.plate, permit_number: d.permit_number, selfie_path: d.selfie_path ?? null, selfie_at: d.selfie_at ?? null,
+      id_number_masked: maskId(d.id_number), phone_masked: maskPhone(p.phone), age: born ? ageOn(born) : null,
+      documents: [doc('licence', "Driver's licence", d.licence_expiry, 'expiry'), doc('permit', 'Operating permit', d.permit_expiry, 'expiry'),
+        doc('prdp', 'PrDP', d.prdp_expiry, 'expiry'), doc('roadworthy', 'Roadworthy', d.roadworthy_expiry, 'expiry'),
+        doc('insurance', 'Insurance', d.insurance_expiry, 'expiry'), doc('clearance', 'Police clearance', d.police_clearance_date, 'issued')],
+      problems: approvalProblems(d), trips_completed: db.rides.filter((r) => r.driver_id === d.id && r.status === 'completed').length,
+      rating_avg: p.rating_avg ?? null, rating_count: p.rating_count ?? 0, applied_at: appliedAt(d.id),
+      approved_at: d.status === 'approved' ? demoReviews.filter((r) => r.driver_id === d.id && r.status === 'approved').at(-1)?.at ?? null : null,
+      reviews: demoReviews.filter((r) => r.driver_id === d.id).slice().reverse().map(({ at, status, note, by }) => ({ at, status, note, by })),
+    }, error: null };
+  }
+  const why = String(args.p_reason ?? '').trim();
+  if (name === 'admin_set_driver_status') {
+    const to = String(args.p_status);
+    if (!['approved', 'pending', 'suspended'].includes(to)) return err('Unknown status');
+    if (!need(to === 'suspended' ? 'drivers.suspend' : 'drivers.review')) return err('Your role cannot do this');
+    if (why.length < 10) return err('Write a reason of at least 10 characters');
+    if (d.status === to) return err(`This driver is already ${to === 'pending' ? 'waiting for review' : to}`);
+    if (to === 'approved') {
+      const problems = approvalProblems(d);
+      if (problems.length) return err(`Cannot approve: ${problems[0]}`);
+    }
+    Object.assign(d, { status: to, admin_note: why, ...(to !== 'approved' ? { is_online: false } : {}) });
+    demoReviews.push({ driver_id: d.id, status: to, note: why, by: firstName(profileOf(me)?.full_name) ?? 'Admin', at: new Date().toISOString() });
+    emit('drivers', 'UPDATE', d);
+    return { data: { id: d.id, status: to }, error: null };
+  }
+  const field = String(args.p_field);
+  if (!['id_number', 'phone'].includes(field)) return err('Unknown field');
+  if (!need(field === 'id_number' ? 'reveal.driver_docs' : 'reveal.contact')) return err('Your role cannot see this');
+  if (why.length < 10) return err('Write a reason of at least 10 characters');
+  return { data: field === 'id_number' ? d.id_number ?? null : p.phone ?? null, error: null };
+}
+
 const OWNER_PERMISSIONS = [
   'overview.view', 'live.view', 'rides.view', 'rides.cancel', 'people.view', 'drivers.review', 'drivers.suspend', 'users.block',
   'reveal.driver_docs', 'reveal.contact', 'safety.view', 'safety.manage', 'finance.view', 'finance.mark_paid', 'analytics.view',
@@ -539,6 +630,8 @@ function adminRpc(name: string, args: Row) {
     }
     return { data: rows, error: null };
   }
+  if (name === 'admin_drivers_list' || name === 'admin_driver_detail' || name === 'admin_set_driver_status' || name === 'admin_reveal_driver')
+    return adminDrivers(name, args);
   if (name === 'admin_recent_activity') {
     const n = Math.min(Math.max(Number(args.p_limit) || 20, 1), 100);
     const trip = (r: Ride) => [r.pickup_area ?? 'pickup', r.dropoff_area ?? 'drop-off'].join(' to ');

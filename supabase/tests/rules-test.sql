@@ -23,12 +23,12 @@ set request.uid='00000000-0000-0000-0000-00000000000b';
 update profiles set role='admin' where id='00000000-0000-0000-0000-00000000000b';
 \echo '--- admin approves expired -> EXPECT ERROR'
 set request.uid='00000000-0000-0000-0000-00000000000a';
-update drivers set status='approved';
+select admin_set_driver_status('00000000-0000-0000-0000-00000000000c', 'approved', 'Rules test approval') is not null as done;
 \echo '--- driver renews permit, admin approves'
 set request.uid='00000000-0000-0000-0000-00000000000c';
 update drivers set permit_expiry='2030-01-01';
 set request.uid='00000000-0000-0000-0000-00000000000a';
-update drivers set status='approved';
+select admin_set_driver_status('00000000-0000-0000-0000-00000000000c', 'approved', 'Rules test approval') is not null as done;
 select status, approved_at is not null as approved_at_set from drivers;
 \echo '--- rider bookings'
 set request.uid='00000000-0000-0000-0000-00000000000b';
