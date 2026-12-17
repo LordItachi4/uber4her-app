@@ -9,6 +9,7 @@ insert into auth.users values
  ('00000000-0000-0000-0000-00000000000d','rider2@x','{"full_name":"Rider D","phone":"4"}');
 select full_name, role from profiles order by phone;  -- B must be rider, not admin
 update profiles set role='admin' where id='00000000-0000-0000-0000-00000000000a'; -- SQL editor path
+do $$ begin if to_regclass('public.admin_members') is not null then insert into admin_members (user_id, role) values ('00000000-0000-0000-0000-00000000000a', 'owner') on conflict do nothing; end if; end $$; -- 011
 \echo '--- driver applies with expired permit is fine to insert; approval must fail'
 set role authenticated; set request.uid='00000000-0000-0000-0000-00000000000c';
 insert into drivers (id,car_make,car_colour,plate,permit_number,permit_expiry,prdp_expiry,roadworthy_expiry,insurance_expiry,police_clearance_date)

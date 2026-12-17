@@ -5,7 +5,7 @@ One Expo (React Native) app for Android and iOS, with three roles:
 
 - **Rider:** book a ride, offer a fare, pick from drivers' offers, list everyone riding, see the driver's name, car, plate and live location, share the trip, SOS, cancel.
 - **Driver:** apply with car and permit details, go online once approved, accept a rider's price or counter-offer, check passenger names at pickup, refuse unlisted passengers, complete trips with the fare, SOS.
-- **Admin (you):** approve or suspend drivers, see SOS alerts and reports, see and cancel rides.
+- **Admin (you), on the web dashboard only:** approve or suspend drivers, see SOS alerts and reports, see and cancel rides. Needs password + authenticator code; every admin change is recorded.
 
 Everything runs on free tiers: Supabase (database, login, live updates), OpenStreetMap (maps) and Expo's push service (notifications). No Google Maps key, no SMS provider.
 
@@ -78,8 +78,13 @@ These are checked on the server (`supabase/schema.sql`), so a modified app canno
    ```sql
    update public.profiles set role = 'admin'
    where id = (select id from auth.users where email = 'you@example.com');
+   insert into public.admin_members (user_id, role)
+   select id, 'owner' from auth.users where email = 'you@example.com';
    ```
-   Sign out and back in. You now see the Admin screen.
+   Open the web build at `/admin`, sign in, and set up an authenticator app (admin access needs the
+   6-digit code as well as the password). The admin dashboard exists only on the web: the phone app
+   shows admins a "use the web dashboard" message and contains no admin code
+   (`node scripts/check-no-admin-in-app.mjs` proves it).
 6. Optional while testing: in **Authentication > Providers > Email**, turn off "Confirm email" so test accounts work at once.
 
 ## Before launch
@@ -117,7 +122,8 @@ src/app/            screens (Expo Router)
   sign-in.tsx       sign in / create account (rider or driver)
   rider/            booking form, live ride screen
   driver/           application, online toggle, requests, current ride
-  admin/            alerts, driver approvals, rides
+  admin/            admin routes: one-line files that load src/admin/ (web) or a blank stub (phone)
+src/admin/          admin dashboard, web only (.web.tsx), plus api.ts and permissions.ts
 src/components/     UI pieces and the free map
 src/lib/            Supabase client, auth, safety (share trip, SOS), config
 supabase/schema.sql database, security rules and ride actions

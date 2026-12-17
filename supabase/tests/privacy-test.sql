@@ -25,6 +25,7 @@ insert into auth.users values
  ('00000000-0000-0000-0000-00000000000c','c@x','{"full_name":"Clara Driver","phone":"+264810000003","role":"driver"}'),
  ('00000000-0000-0000-0000-00000000000e','e@x','{"full_name":"Emma Driver","phone":"+264810000005","role":"driver"}');
 update profiles set role = 'admin' where id = '00000000-0000-0000-0000-00000000000a';
+insert into admin_members (user_id, role) values ('00000000-0000-0000-0000-00000000000a', 'owner') on conflict do nothing; -- 011_admin_foundation
 insert into drivers (id, car_make, car_colour, plate, permit_number, permit_expiry, prdp_expiry, roadworthy_expiry,
                      insurance_expiry, police_clearance_date, id_number, licence_expiry, selfie_path)
 values
