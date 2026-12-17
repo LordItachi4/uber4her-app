@@ -253,6 +253,19 @@ a.adm-kpi:hover { border-color:${t.primary}; }
 .adm-history li:last-child { border-bottom:0; }
 .adm-history small { color:${t.muted}; display:block; margin-top:2px; }
 .adm-stack { display:flex; flex-direction:column; gap:20px; }
+.adm-textarea { height:auto; min-height:84px; padding:10px 12px; resize:vertical; font-family:inherit; line-height:1.45; }
+.adm-sos { display:flex; align-items:center; gap:12px; padding:10px 32px; background:${t.danger}; color:#fff; font-size:14px; }
+.adm-sos b { font-weight:600; }
+.adm-sos .adm-btn { margin-left:auto; height:32px; background:#fff; color:${t.danger}; }
+.adm-sos-dot { width:10px; height:10px; border-radius:50%; background:#fff; flex:none; animation:adm-pulse 1.4s ease-in-out infinite; }
+@keyframes adm-pulse { 0%,100% { opacity:1; } 50% { opacity:.35; } }
+.adm-filter { display:inline-flex; border:1px solid ${t.line}; border-radius:6px; overflow:hidden; }
+.adm-filter button { appearance:none; border:0; background:#fff; padding:0 12px; height:38px; font:inherit; font-size:13px; color:${t.ink}; cursor:pointer; }
+.adm-filter button + button { border-left:1px solid ${t.line}; }
+.adm-filter button[aria-pressed="true"] { background:${t.primarySoft}; color:${t.primary}; font-weight:500; }
+.adm-kind-sos, .adm-person .adm-kind-sos { color:${t.danger}; font-weight:600; font-size:inherit; }
+.adm-timeline li[data-kind="note"] b { font-weight:500; }
+.adm-quote { margin:12px 0 0; padding:10px 12px; background:${t.bg}; border-radius:6px; font-size:14px; }
 .adm-linklike { appearance:none; background:none; border:0; padding:0; font:inherit; font-size:13px; color:${t.primary}; cursor:pointer; text-decoration:underline; }
 @media (max-width:1100px) { .adm-detail { grid-template-columns:minmax(0,1fr); } }
 @media (max-width:767px) {
@@ -282,6 +295,7 @@ a.adm-kpi:hover { border-color:${t.primary}; }
   .adm-topbar { padding:0 16px; gap:8px; }
   .adm-page { padding:20px 16px; }
   .adm-hide-sm { display:none; }
+  .adm-sos { padding:10px 16px; flex-wrap:wrap; }
 }
 @media (prefers-reduced-motion: reduce) {
   .adm-root *, .adm-overlay, .adm-dialog, .adm-popover { animation:none !important; transition:none !important; }

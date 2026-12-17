@@ -76,12 +76,12 @@ export default function Overview() {
             <StatCard {...kpi} label="Registered passengers" value={num(o?.registered_passengers)}
               sub={o?.new_passengers != null ? `${num(o.new_passengers)} new ${long}` : undefined} />
             <StatCard {...kpi} label="Pending driver verifications" value={num(o?.pending_verifications)}
-              sub="waiting for an in-person check" href={can('classic.use') ? '/admin/classic' : undefined} />
+              sub="waiting for an in-person check" href="/admin/drivers" />
           </>
         ) : null}
         {can('safety.view') ? (
           <StatCard {...kpi} label="Open SOS alerts" value={num(o?.open_sos)} alert={(o?.open_sos ?? 0) > 0}
-            sub={o ? `${num(o.open_reports)} open reports` : undefined} href={can('classic.use') ? '/admin/classic' : undefined} />
+            sub={o ? `${num(o.open_reports)} open reports` : undefined} href="/admin/safety" />
         ) : null}
         {can('finance.view') ? (
           <>

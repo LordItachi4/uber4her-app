@@ -5,7 +5,8 @@ import { Redirect, router, Slot, usePathname } from 'expo-router';
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type MouseEvent } from 'react';
 import { useAuth } from '../lib/auth';
 import { supabase } from '../lib/supabase';
-import { openSosCount, whoami, type WhoAmI } from './api';
+import { sosAlerts, whoami, type SosAlert, type WhoAmI } from './api';
+import { timeAgo } from './format';
 import { useAdminQuery } from './hooks/useAdminQuery';
 import { can, NAV, ROLE_LABEL, type Permission } from './permissions';
 import { ConfirmDialog } from './ui/ConfirmDialog.web';
@@ -150,6 +151,7 @@ function Shell({ me }: { me: WhoAmI }) {
         </aside>
 
         <div className="adm-main">
+          {has('safety.view') ? <SosBanner path={path} /> : null}
           <header className="adm-topbar">
             <button className="adm-btn adm-btn-ghost adm-menu-btn" aria-label="Open menu" onClick={() => setMenuOpen(true)}>
               <Icon name="menu" />
@@ -157,7 +159,6 @@ function Shell({ me }: { me: WhoAmI }) {
             <h1>{current?.label ?? 'Admin'}</h1>
             <span className="adm-hide-sm"><DataBadge /></span>
             <div className="adm-spacer" />
-            {has('safety.view') ? <SosCounter /> : null}
             <div style={{ position: 'relative' }}>
               <button className="adm-userbtn" aria-haspopup="menu" aria-expanded={userOpen} onClick={() => setUserOpen((v) => !v)}>
                 <span className="adm-avatar" aria-hidden>{name.slice(0, 1).toUpperCase()}</span>
@@ -191,26 +192,41 @@ function Shell({ me }: { me: WhoAmI }) {
   );
 }
 
-/** Red counter of unresolved SOS alerts, refreshed live. */
-function SosCounter() {
-  const [n, setN] = useState<number | null>(null);
+/**
+ * Red banner on every admin page while an SOS is waiting for someone to take it on (Task A4). It updates live
+ * through realtime on incidents, and every 30 seconds in case a live update is missed.
+ */
+function SosBanner({ path }: { path: string }) {
+  const [state, setState] = useState<{ alerts: SosAlert[]; count: number } | null>(null);
+  const [, tick] = useState(0);
   useEffect(() => {
     let live = true;
-    const load = () => openSosCount().then((c) => live && setN(c)).catch(() => live && setN(null));
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const load = () => sosAlerts().then((s) => live && setState(s)).catch(() => undefined);
+    const soon = () => { clearTimeout(timer); timer = setTimeout(load, 500); };
     load();
-    const ch = supabase.channel('admin-sos').on('postgres_changes', { event: '*', schema: 'public', table: 'incidents' }, load).subscribe();
+    const every = setInterval(() => { load(); tick((n) => n + 1); }, 30_000);
+    const ch = supabase.channel('admin-sos-banner').on('postgres_changes', { event: '*', schema: 'public', table: 'incidents' }, soon).subscribe();
     return () => {
       live = false;
+      clearTimeout(timer);
+      clearInterval(every);
       supabase.removeChannel(ch);
     };
   }, []);
-  if (n == null) return null;
-  const href = '/admin/classic';
+  if (!state || state.count === 0) return null;
+  const first = state.alerts[0];
+  const href = state.count === 1 && first ? `/admin/safety/${first.id}` : '/admin/safety?kind=sos';
+  if (first && path === `/admin/safety/${first.id}` && state.count === 1) return null; // already on it
   return (
-    <a href={adminHref(href)} onClick={(e) => go(e, href)} style={{ textDecoration: 'none' }}
-      className={`adm-badge ${n > 0 ? 'adm-badge-danger' : 'adm-badge-neutral'}`} aria-live="polite">
-      <Icon name="safety" size={14} /> {n > 0 ? `${n} open SOS` : 'No open SOS'}
-    </a>
+    <div className="adm-sos" role="alert">
+      <span className="adm-sos-dot" aria-hidden />
+      <span>
+        <b>{state.count === 1 ? `SOS from ${first?.reporter_name ?? 'a user'}` : `${state.count} SOS alerts`}</b>
+        {first ? ` · ${state.count === 1 ? '' : 'latest '}${timeAgo(first.created_at)}` : ''} · nobody has taken {state.count === 1 ? 'it' : 'them'} on yet
+      </span>
+      <a className="adm-btn" href={adminHref(href)} onClick={(e) => go(e, href)}>{state.count === 1 ? 'Open SOS' : 'Open SOS list'}</a>
+    </div>
   );
 }
 
