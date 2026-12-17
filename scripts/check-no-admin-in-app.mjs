@@ -20,6 +20,8 @@ const ADMIN_ONLY = [
   'Cannot be approved yet', // driver page
   'Search by name, number plate or permit number', // drivers list
   'Payment not confirmed', // classic finance
+  'Nothing on the map right now', // live operations
+  'Show her ride', // live operations drawer
 ];
 
 function bundleText(platform) {

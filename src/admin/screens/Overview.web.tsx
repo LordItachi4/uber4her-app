@@ -3,13 +3,14 @@
 // same calls with sample data and shows the "Sample data" badge; nothing here is invented.
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { LiveMap, type MapPin } from '../../components/LiveMap';
-import { DEMO, supabase } from '../../lib/supabase';
-import { useAdmin } from '../AdminLayout.web';
+import { DEMO } from '../../lib/supabase';
+import { adminHref, go, useAdmin } from '../AdminLayout.web';
 import { liveMap, overview, recentActivity, rideSeries, type SeriesPoint } from '../api';
 import { BarChart } from '../charts/BarChart.web';
 import { LineChart } from '../charts/LineChart.web';
 import { dayLabel, hourLabel, money, num, PERIODS, periodRange, pct, TZ, type PeriodKey } from '../format';
 import { useAdminQuery } from '../hooks/useAdminQuery';
+import { listenToSignals } from '../hooks/useTableRefresh';
 import { t } from '../theme';
 import { ActivityList } from '../ui/ActivityList.web';
 import { PeriodPicker } from '../ui/PeriodPicker.web';
@@ -200,7 +201,8 @@ function LiveSection({ q }: { q: ReturnType<typeof useAdminQuery<Awaited<ReturnT
       <p className="adm-cardsub" style={{ margin: 0 }}>
         {none ? 'No drivers online and no pickups waiting right now.'
           : `${q.data!.drivers.length} driver${q.data!.drivers.length === 1 ? '' : 's'} online · ${q.data!.pickups.length} pickup${q.data!.pickups.length === 1 ? '' : 's'} waiting or in progress.`}
-        {' '}Viewing the map is recorded in the audit log.
+        {' '}Viewing the map is recorded in the audit log.{' '}
+        <a href={adminHref('/admin/live')} onClick={(e) => go(e, '/admin/live')}>Open Live Operations</a>
       </p>
     </>
   );
@@ -230,16 +232,11 @@ function useAutoRefresh(refresh: () => void) {
       timer = setTimeout(() => fn.current(), 2000);
     };
     const every = setInterval(() => fn.current(), REFRESH_MS);
-    const ch = supabase
-      .channel('admin-overview')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'rides' }, soon)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'incidents' }, soon)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'drivers' }, soon)
-      .subscribe();
+    const stop = listenToSignals('admin-overview', ['rides', 'incidents', 'drivers', 'profiles'], soon);
     return () => {
       clearInterval(every);
       clearTimeout(timer);
-      supabase.removeChannel(ch);
+      stop();
     };
   }, []);
 }

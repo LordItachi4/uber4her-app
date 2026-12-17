@@ -29,7 +29,9 @@ set request.uid='00000000-0000-0000-0000-00000000000c';
 update drivers set permit_expiry='2030-01-01';
 set request.uid='00000000-0000-0000-0000-00000000000a';
 select admin_set_driver_status('00000000-0000-0000-0000-00000000000c', 'approved', 'Rules test approval') is not null as done;
+set request.uid='00000000-0000-0000-0000-00000000000c'; -- the driver reads her own row (017)
 select status, approved_at is not null as approved_at_set from drivers;
+set request.uid='00000000-0000-0000-0000-00000000000a';
 \echo '--- rider bookings'
 set request.uid='00000000-0000-0000-0000-00000000000b';
 \echo 'EXPECT ERROR: only men'

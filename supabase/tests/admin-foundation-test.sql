@@ -83,10 +83,13 @@ select pg_temp.check(is_admin(), 'owner with MFA is an admin');
 select pg_temp.check(admin_role() = 'owner', 'owner role');
 select pg_temp.check(admin_can('audit.view') and admin_can('admins.manage') and admin_can('classic.use'), 'owner permissions');
 select pg_temp.check((admin_whoami() ->> 'mfa_done')::boolean and admin_whoami() ->> 'role' = 'owner', 'whoami after MFA');
-select pg_temp.check((select count(*) from drivers) = 1, 'owner with MFA reads drivers');
+-- Since 017, admins read drivers, rides and profiles only through the admin_* functions, not the tables.
+select pg_temp.check((select count(*) from drivers) = 0 and (select count(*) from profiles) = 1,
+  'owner with MFA reads no raw driver rows and only her own profile (017)');
+select pg_temp.check((select (j->>'total')::int = 1 from admin_drivers_list('pending') j), 'owner sees the driver through admin_drivers_list');
 select pg_temp.check((select count(*) from admin_members) = 3, 'owner reads all admin members');
 select admin_set_driver_status('00000000-0000-0000-0000-00000000000c', 'approved', 'Met in person at the office');
-select pg_temp.check((select status from drivers where id = '00000000-0000-0000-0000-00000000000c') = 'approved', 'owner approves a driver');
+select pg_temp.check((select j->>'status' = 'approved' from admin_driver_detail('00000000-0000-0000-0000-00000000000c') j), 'owner approves a driver');
 select pg_temp.check(exists (select 1 from admin_audit_log where action = 'driver.status'
   and admin_id = '00000000-0000-0000-0000-00000000000a' and admin_role = 'owner'
   and changes -> 'status' = '{"from": "pending", "to": "approved"}'::jsonb), 'driver approval is logged with who and what');

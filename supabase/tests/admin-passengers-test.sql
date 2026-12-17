@@ -151,11 +151,10 @@ select pg_temp.check(pg_temp.fails($$select admin_set_blocked('00000000-0000-000
   'a rider on a trip cannot be blocked');
 select pg_temp.check(pg_temp.fails($$select admin_set_blocked('00000000-0000-0000-0000-00000000000d', false, 'Unblocking someone active')$$),
   'unblocking an active rider is refused');
-select pg_temp.check(pg_temp.fails($$update profiles set blocked = true where id = '00000000-0000-0000-0000-00000000000d' returning id$$)
-  or (select not blocked from profiles where id = '00000000-0000-0000-0000-00000000000d'), 'an admin cannot block by editing the profile');
-update profiles set full_name = 'Changed by admin' where id = '00000000-0000-0000-0000-00000000000d';
-select pg_temp.check((select full_name = 'Dina Nangolo' from profiles where id = '00000000-0000-0000-0000-00000000000d'),
-  'an admin cannot edit someone else''s profile directly');
+with u as (update profiles set blocked = true where id = '00000000-0000-0000-0000-00000000000d' returning id)
+select pg_temp.check((select count(*) from u) = 0, 'an admin cannot block by editing the profile');
+with u as (update profiles set full_name = 'Changed by admin' where id = '00000000-0000-0000-0000-00000000000d' returning id)
+select pg_temp.check((select count(*) from u) = 0, 'an admin cannot edit someone else''s profile directly');
 select pg_temp.check((select (j->>'cancelled_requests')::int = 1
   from admin_set_blocked('00000000-0000-0000-0000-00000000000d', true, '  Three drivers reported abuse this week  ') j),
   'operations blocks Dina; her waiting request is cancelled');

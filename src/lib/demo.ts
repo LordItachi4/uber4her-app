@@ -58,6 +58,7 @@ function seedPrices(a: { lat: number; lng: number }, b: { lat: number; lng: numb
 const pastPrices = seedPrices({ lat: -22.59, lng: 17.09 }, { lat: -22.565, lng: 17.1 }, new Date(Date.now() - 26 * 3600e3));
 const openPrices = seedPrices({ lat: -22.615, lng: 17.085 }, { lat: -22.595, lng: 17.095 }, new Date());
 const openOffer = Math.max(openPrices.minimum_fare, openPrices.recommended_fare - 5);
+const tripPrices = seedPrices({ lat: -22.53, lng: 17.06 }, { lat: -22.568, lng: 17.083 }, new Date());
 
 const db: Tables = {
   profiles: [
@@ -82,7 +83,7 @@ const db: Tables = {
       id: IDS.hilma, car_make: 'Honda Fit', car_colour: 'Blue', plate: 'N 5102 W', permit_number: 'PPT-57340',
       permit_expiry: inYears(1), prdp_expiry: inYears(1), roadworthy_expiry: inYears(1), insurance_expiry: inYears(1),
       police_clearance_date: `${today.getFullYear()}-05-20`, status: 'approved', admin_note: null, is_online: true,
-      lat: MAP_CENTER.lat - 0.02, lng: MAP_CENTER.lng - 0.02, location_at: ago(2), selfie_path: 'u-hilma/selfie-sample.svg', selfie_at: ago(60 * 24 * 20), id_number: '93111500231', licence_expiry: inYears(2),
+      lat: -22.548, lng: 17.07, location_at: ago(2), selfie_path: 'u-hilma/selfie-sample.svg', selfie_at: ago(60 * 24 * 20), id_number: '93111500231', licence_expiry: inYears(2),
     },
     {
       id: IDS.selma, car_make: 'VW Polo Vivo', car_colour: 'Silver', plate: 'N 7730 W', permit_number: 'PPT-60114',
@@ -116,7 +117,16 @@ const db: Tables = {
       scheduled_at: null, payment_method: 'ewallet',
       passengers: [{ name: 'Ndapewa Haufiku', type: 'woman' }, { name: 'Tangi Haufiku', type: 'boy' }],
       trusted_contact_name: null, trusted_contact_phone: null, notes: 'Two shopping bags', status: 'requested',
-      cancelled_by: null, cancel_reason: null, fare: null, created_at: ago(3),
+      cancelled_by: null, cancel_reason: null, fare: null, created_at: ago(7),
+    },
+    {
+      // Sample trip under way for the admin Live Operations page (Task A7): Eva with Hilma. Neither can sign in to the preview.
+      id: 'r-trip', code: 'H2P6WN', rider_id: IDS.eva, driver_id: IDS.hilma, pickup_area: 'Katutura', pickup_text: 'Katutura',
+      pickup_street: 'Independence Ave', pickup_lat: -22.53, pickup_lng: 17.06, dropoff_area: 'Windhoek CBD', dropoff_text: 'Post Street Mall',
+      dropoff_lat: -22.568, dropoff_lng: 17.083, ...tripPrices, offered_fare: tripPrices.recommended_fare, fare: tripPrices.recommended_fare,
+      scheduled_at: null, payment_method: 'cash', passengers: [{ name: 'Eva Shilongo', type: 'woman' }], trusted_contact_name: null,
+      trusted_contact_phone: null, notes: null, status: 'in_progress', cancelled_by: null, cancel_reason: null, paid: false,
+      created_at: ago(18), accepted_at: ago(14), started_at: ago(8),
     },
   ],
   ride_offers: [{ id: 'o-past', ride_id: 'r-past', driver_id: IDS.maria, amount: pastPrices.recommended_fare, status: 'chosen', counter_count: 0, created_at: ago(60 * 26 - 1) }],
@@ -218,7 +228,12 @@ function profileOf(id: string | null) {
 function err(message: string) {
   return { data: null, error: { message } };
 }
+// Change signals for the admin pages (017_admin_live.sql): "this table changed", never the row.
+const SIGNAL_TOPICS = ['rides', 'ride_offers', 'drivers', 'profiles', 'incidents'];
 function emit(table: keyof Tables, eventType: 'INSERT' | 'UPDATE', row: Row) {
+  if (me && profileOf(me)?.role === 'admin' && SIGNAL_TOPICS.includes(table))
+    for (const l of listeners)
+      if (l.table === 'admin_signals') setTimeout(() => l.cb({ eventType: 'UPDATE', new: { topic: table, changed_at: new Date().toISOString() } }), 0);
   if (!me || !visible(table).some((r) => r.id === row.id)) return;
   for (const l of listeners)
     if (l.table === table && (l.event === '*' || l.event === eventType) && (!l.col || String(row[l.col]) === l.val))
@@ -238,7 +253,8 @@ function passengersOk(p: Passenger[]) {
 // What the signed-in person may see (mirrors the row level security policies).
 function visible(table: keyof Tables): Row[] {
   const role = profileOf(me)?.role;
-  if (role === 'admin') return db[table] as Row[];
+  // Since 017 admins read rides, profiles, drivers and offers only through the admin functions, like anyone else here.
+  if (role === 'admin' && !['rides', 'profiles', 'drivers', 'ride_offers'].includes(table)) return db[table] as Row[];
   if (table === 'rides')
     return db.rides.filter((r) => r.rider_id === me || r.driver_id === me); // same as 010_privacy.sql
   const offeredToMe = (driverId: string) =>
@@ -884,8 +900,17 @@ const WINDHOEK_MS = 2 * 3600e3; // Africa/Windhoek is UTC+2 all year
 const ACTIVE = ['requested', 'accepted', 'arrived', 'in_progress'];
 const doneAt = (r: Ride) => (r.status === 'completed' ? r.completed_at ?? r.created_at : null);
 const commission = (r: Ride) => (r.fare ?? 0) - (r.driver_earnings ?? r.fare ?? 0);
+// Sample drivers keep sending positions while the preview is open: Maria every few seconds, Hilma's phone went quiet
+// 3 minutes ago (so the Live Operations page shows a driver with no recent position).
+function demoHeartbeat() {
+  for (const x of db.drivers) {
+    if (x.id === IDS.maria) x.location_at = ago(0.3);
+    if (x.id === IDS.hilma) x.location_at = ago(3);
+  }
+}
 function adminRpc(name: string, args: Row) {
   if (profileOf(me)?.role !== 'admin') return { data: null, error: { message: 'Admins only', code: '42501' } };
+  demoHeartbeat();
   const t = (x: string | null | undefined) => (x ? new Date(x).getTime() : NaN);
   if (name === 'admin_overview' || name === 'admin_ride_series') {
     const from = t(args.p_from), to = t(args.p_to);
@@ -944,6 +969,43 @@ function adminRpc(name: string, args: Row) {
     ];
     return { data: rows.sort((a, b) => t(b.at) - t(a.at)).slice(0, n), error: null };
   }
+  if (name === 'admin_live_board') {
+    const d = (x: Driver) => x.status === 'approved' && x.is_online && x.lat != null && Date.now() - t(x.location_at) < 10 * 60000;
+    const trip = (id: string) => db.rides.find((r) => r.driver_id === id && ['accepted', 'arrived', 'in_progress'].includes(r.status));
+    const rr = (r: Ride) => r as Row;
+    return { data: {
+      drivers: db.drivers.filter(d).map((x) => {
+        const r = trip(x.id);
+        return { id: x.id, first_name: firstName(profileOf(x.id)?.full_name), lat: x.lat, lng: x.lng, location_at: x.location_at,
+          stale: Date.now() - t(x.location_at) > 2 * 60000, ride_id: r?.id ?? null, ride_code: r?.code ?? null, ride_status: r?.status ?? null };
+      }).sort((a, b) => String(a.first_name).localeCompare(String(b.first_name))),
+      waiting: db.rides.filter((r) => r.status === 'requested' && rideTab(r) === 'active')
+        .sort((a, b) => t(a.created_at) - t(b.created_at))
+        .map((r) => ({ id: r.id, code: r.code, created_at: r.created_at, scheduled_at: r.scheduled_at ?? null,
+          waiting_since: r.scheduled_at && t(r.scheduled_at) > t(r.created_at) ? r.scheduled_at : r.created_at,
+          pickup_area: r.pickup_area ?? null, pickup_street: rr(r).pickup_street ?? null, dropoff_area: r.dropoff_area ?? null,
+          lat: r.pickup_lat, lng: r.pickup_lng, rider_name: firstName(profileOf(r.rider_id)?.full_name), offered_fare: r.offered_fare,
+          payment_method: r.payment_method, offers: db.ride_offers.filter((o) => o.ride_id === r.id && o.status === 'pending').length })),
+      under_way: db.rides.filter((r) => ['accepted', 'arrived', 'in_progress'].includes(r.status))
+        .map((r) => ({ id: r.id, code: r.code, status: r.status, pickup_area: r.pickup_area ?? null, dropoff_area: r.dropoff_area ?? null,
+          lat: r.status === 'in_progress' ? null : r.pickup_lat, lng: r.status === 'in_progress' ? null : r.pickup_lng,
+          rider_name: firstName(profileOf(r.rider_id)?.full_name), driver_id: r.driver_id, driver_name: firstName(profileOf(r.driver_id)?.full_name),
+          since: r.status === 'in_progress' ? rr(r).started_at ?? rr(r).accepted_at ?? r.created_at : rr(r).accepted_at ?? r.created_at }))
+        .sort((a, b) => t(a.since) - t(b.since)),
+      as_of: new Date().toISOString(),
+    }, error: null };
+  }
+  if (name === 'admin_watch_list') {
+    return { data: {
+      low_drivers: db.profiles.filter((p) => p.role === 'driver' && (p.rating_count ?? 0) >= 3 && Number(p.rating_avg) < 3.5)
+        .map((p) => ({ id: p.id, full_name: p.full_name, rating_avg: p.rating_avg, rating_count: p.rating_count })),
+      unpaid: db.rides.filter((r) => r.status === 'completed' && !r.paid).slice(0, 50)
+        .map((r) => ({ id: r.id, code: r.code, fare: r.fare ?? null, completed_at: r.completed_at ?? null,
+          rider_name: firstName(profileOf(r.rider_id)?.full_name), driver_name: firstName(profileOf(r.driver_id)?.full_name) })),
+      open_requests: db.rides.filter((r) => r.status === 'requested').length,
+      online_drivers: db.drivers.filter((x) => x.status === 'approved' && x.is_online).length,
+    }, error: null };
+  }
   if (name === 'admin_live_map') {
     return { data: {
       drivers: db.drivers.filter((d) => d.status === 'approved' && d.is_online && d.lat != null && Date.now() - t(d.location_at) < 10 * 60000)
@@ -965,7 +1027,7 @@ function rpc(name: string, args: Row) {
     const isAdmin = profileOf(me)?.role === 'admin';
     return { data: { is_admin_account: isAdmin, mfa_done: true, role: isAdmin ? 'owner' : null, permissions: isAdmin ? OWNER_PERMISSIONS : [] }, error: null };
   }
-  if (name.startsWith('admin_')) return adminRpc(name, args);
+  if (name.startsWith('admin_') && name !== 'admin_mark_paid') return adminRpc(name, args); // mark paid is handled with the ride functions below
   if (name === 'quote_trip') {
     const { pickup_lat, pickup_lng, dropoff_lat, dropoff_lng } = args;
     if (![pickup_lat, pickup_lng, dropoff_lat, dropoff_lng].every(Number.isFinite)) return err('Choose a pickup and a drop-off');
@@ -1111,9 +1173,11 @@ function rpc(name: string, args: Row) {
   }
   if (name === 'confirm_payment' || name === 'admin_mark_paid') {
     if (name === 'confirm_payment' && r.driver_id !== me) return err('Trip not found, not finished, or already marked paid');
-    if (name === 'admin_mark_paid' && profileOf(me)?.role !== 'admin') return err('Admins only');
+    // 017: finance.mark_paid (the demo admin is an owner), and only the id comes back.
+    if (name === 'admin_mark_paid' && profileOf(me)?.role !== 'admin') return err('Your role cannot do this');
     if (r.status !== 'completed' || r.paid) return err('Trip not found, not finished, or already marked paid');
-    return rideUpdate(r, { paid: true, paid_at: new Date().toISOString() });
+    const res = rideUpdate(r, { paid: true, paid_at: new Date().toISOString() });
+    return name === 'admin_mark_paid' ? { data: { id: r.id, paid: true }, error: null } : res;
   }
   if (name === 'advance_ride') {
     if (r.driver_id !== me) return err('Not your ride');
