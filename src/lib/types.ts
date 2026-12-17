@@ -46,6 +46,7 @@ export type Ride = {
   driver_id: string | null;
   pickup_area: string | null;
   pickup_text: string;
+  pickup_street?: string | null; // street or landmark, no house number (shown to drivers before they are chosen)
   pickup_lat: number | null;
   pickup_lng: number | null;
   dropoff_area: string | null;
@@ -118,6 +119,67 @@ export type RideOffer = {
   counter_count?: number;
   created_at: string;
 };
+
+// What the server shares with whom (supabase/migrations/010_privacy.sql). Riders never read the
+// drivers table and drivers never read an open ride directly; they get these safe views instead.
+
+/** An offer on the rider's open request: no documents, no exact position. */
+export type OfferCard = RideOffer & {
+  first_name: string | null;
+  car_make: string;
+  car_colour: string;
+  plate: string;
+  selfie_path: string | null;
+  rating_avg: number | null;
+  rating_count: number;
+  km_away: number | null; // to the pickup, rounded to 0.5 km
+};
+
+/** The rider's driver. Phone, selfie and location are null unless the trip is active. */
+export type RideDriver = {
+  driver_id: string;
+  name: string; // full name during the trip, first name after it
+  phone: string | null;
+  car_make: string;
+  car_colour: string;
+  plate: string;
+  selfie_path: string | null;
+  rating_avg: number | null;
+  rating_count: number;
+  lat: number | null;
+  lng: number | null;
+  location_at: string | null;
+};
+
+/** An open request as a driver sees it before being chosen: areas, street, counts, prices. */
+export type OpenRequest = {
+  id: string;
+  code: string;
+  pickup_area: string | null;
+  pickup_street: string | null;
+  dropoff_area: string | null;
+  distance_km: number | null;
+  duration_min: number | null;
+  offered_fare: number;
+  recommended_fare: number | null;
+  minimum_fare: number | null;
+  max_offer: number | null;
+  max_counter: number | null;
+  payment_method: PaymentMethod;
+  passenger_count: number;
+  women: number;
+  girls: number;
+  men: number;
+  boys: number;
+  rider_first_name: string | null;
+  rider_rating_avg: number | null;
+  rider_rating_count: number;
+  km_from_me: number | null; // to the pickup, rounded to 0.5 km
+  created_at: string;
+};
+
+/** First name and rating of someone you shared a ride with. */
+export type Partner = { id: string; first_name: string | null; rating_avg: number | null; rating_count: number };
 
 export const PASSENGER_LABEL: Record<PassengerType, string> = {
   woman: 'Woman',

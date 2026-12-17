@@ -7,7 +7,8 @@ import { DEMO } from './supabase';
 // The public web demo can reach the internet, so it searches all streets too; the private preview cannot.
 const ONLINE = !DEMO || process.env.EXPO_PUBLIC_REAL_MAP === '1';
 
-export type Place = { name: string; detail: string; lat: number; lng: number };
+// street: the street or landmark without a house number. Drivers see it before a rider chooses them.
+export type Place = { name: string; detail: string; lat: number; lng: number; street?: string };
 
 // Windhoek area covered by search (west, south, east, north). Includes Hosea Kutako Airport.
 const BBOX = '16.95,-22.70,17.50,-22.40';
@@ -61,7 +62,7 @@ function fromPhoton(f: PhotonFeature): Place {
   const street = [p.street, p.housenumber].filter(Boolean).join(' ');
   const name = p.name ?? street ?? 'Unnamed place';
   const detail = [p.name ? street : '', p.district ?? p.locality, p.city].filter(Boolean).join(', ');
-  return { name, detail, lat: f.geometry.coordinates[1], lng: f.geometry.coordinates[0] };
+  return { name, detail, lat: f.geometry.coordinates[1], lng: f.geometry.coordinates[0], street: p.street ?? (p.housenumber ? undefined : p.name) };
 }
 
 export async function searchPlaces(q: string): Promise<Place[]> {
@@ -83,16 +84,24 @@ export async function searchPlaces(q: string): Promise<Place[]> {
 // Name the spot under a pin (map tap or GPS).
 export async function describePoint(lat: number, lng: number): Promise<Place> {
   const nearest = [...LANDMARKS].sort((a, b) => distanceKm({ lat, lng }, a) - distanceKm({ lat, lng }, b))[0];
-  const fallback: Place = { name: `Pin near ${nearest.name}`, detail: `${lat.toFixed(5)}, ${lng.toFixed(5)}`, lat, lng };
+  const fallback: Place = { name: `Pin near ${nearest.name}`, detail: `${lat.toFixed(5)}, ${lng.toFixed(5)}`, lat, lng, street: `Near ${nearest.name}` };
   if (!ONLINE) return fallback;
   try {
     const res = await fetch(`https://photon.komoot.io/reverse?lon=${lng}&lat=${lat}&lang=en&limit=1`);
     const json = (await res.json()) as { features: PhotonFeature[] };
     const f = json.features[0];
-    return f ? { ...fromPhoton(f), lat, lng } : fallback;
+    // A pin is a precise spot (often a home), so drivers get the street only, never the building name.
+    return f ? { ...fromPhoton(f), lat, lng, street: f.properties.street ?? fallback.street } : fallback;
   } catch {
     return fallback;
   }
+}
+
+// The street or landmark shown to drivers before they are chosen: no house number, at most 80 characters.
+export function streetOf(p: Place): string | null {
+  const landmark = LANDMARKS.some((l) => l.name === p.name && l.lat === p.lat && l.lng === p.lng);
+  const s = (landmark ? p.name : p.street ?? '').replace(/^My location:\s*/, '').replace(/\b\d+[a-zA-Z]?\b/g, '').replace(/\s+/g, ' ').trim();
+  return s ? s.slice(0, 80) : null;
 }
 
 // The listed area closest to a point, shown to drivers as a short summary.

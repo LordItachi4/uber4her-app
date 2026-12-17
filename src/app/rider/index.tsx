@@ -9,7 +9,7 @@ import { money } from '../../lib/fares';
 import { validatePassengerOffer } from '../../pricing/negotiation';
 import { useQuote } from '../../pricing/useQuote';
 import { FareBreakdown } from '../../components/FareBreakdown';
-import { nearestArea, type Place } from '../../lib/places';
+import { nearestArea, streetOf, type Place } from '../../lib/places';
 import { errorText, supabase } from '../../lib/supabase';
 import {
   ACTIVE,
@@ -87,6 +87,7 @@ export default function RiderHome() {
           rider_id: profile!.id,
           pickup_area: nearestArea(from),
           pickup_text: place(from, pickup),
+          pickup_street: streetOf(from), // drivers see this (not the full address) before she chooses one
           pickup_lat: from.lat,
           pickup_lng: from.lng,
           dropoff_area: nearestArea(to),

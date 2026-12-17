@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Switch, Text, View } from 'react-native';
 import { Button, Card, colors, FareStepper, Field, Note, Row, s, Screen } from '../../components/ui';
 import { RateBox, RatingBadge } from '../../components/Stars';
-import { distanceKm, money } from '../../lib/fares';
+import { money } from '../../lib/fares';
+import { toast } from '../../lib/alerts';
 import { FareChangeBox, NegotiationHistory } from '../../components/Negotiation';
 import { driverEarnings, type PricingConfig } from '../../pricing/engine';
 import { canDriverAccept, driverFloor, validateCounter } from '../../pricing/negotiation';
@@ -15,7 +16,7 @@ import { useAuth } from '../../lib/auth';
 import { mapsLink, watchPosition } from '../../lib/location';
 import { sos } from '../../lib/safety';
 import { errorText, supabase } from '../../lib/supabase';
-import { PASSENGER_LABEL, PAYMENT_LABEL, type Driver, type Profile, type Rating, type Ride, type RideOffer } from '../../lib/types';
+import { PASSENGER_LABEL, PAYMENT_LABEL, type Driver, type OpenRequest, type Partner, type Profile, type Rating, type Ride, type RideOffer } from '../../lib/types';
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const DOC_FIELDS: { key: keyof Driver; label: string; date?: boolean }[] = [
@@ -182,26 +183,35 @@ function Application({ existing, onDone }: { existing: Driver | null; onDone: ()
 }
 
 function OnDuty({ driver, me, onEditDocs, signOut }: { driver: Driver; me: Profile; onEditDocs: () => void; signOut: () => void }) {
-  const [open, setOpen] = useState<Ride[]>([]);
+  // Open requests come from the server's open_ride_requests(): areas, pickup street, counts and prices,
+  // but no names, phone numbers, pins or notes until the rider chooses her (010_privacy.sql).
+  const [open, setOpen] = useState<OpenRequest[]>([]);
   const pricing = usePricingConfig();
   const [current, setCurrent] = useState<Ride | null>(null);
   const [rider, setRider] = useState<Profile | null>(null);
   const [myOffers, setMyOffers] = useState<RideOffer[]>([]);
   const [done, setDone] = useState<Ride[]>([]);
   const [ratedRides, setRatedRides] = useState<Set<string>>(new Set());
-  const [people, setPeople] = useState<Record<string, Profile>>({});
+  const [people, setPeople] = useState<Record<string, Partner>>({});
+  const seenRequests = useRef<Set<string> | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
 
   const load = useCallback(async () => {
-    const { data } = await supabase
-      .from('rides')
-      .select('*')
-      .in('status', ['requested', 'accepted', 'arrived', 'in_progress'])
-      .order('created_at');
-    const rides = (data as Ride[]) ?? [];
-    const mine = rides.find((r) => r.driver_id === me.id) ?? null;
+    const [{ data }, { data: openData }] = await Promise.all([
+      supabase.from('rides').select('*').eq('driver_id', me.id).in('status', ['accepted', 'arrived', 'in_progress']).order('created_at'),
+      supabase.rpc('open_ride_requests'),
+    ]);
+    const mine = ((data as Ride[]) ?? [])[0] ?? null;
     setCurrent(mine);
-    setOpen(rides.filter((r) => r.status === 'requested'));
+    const requests = (openData as OpenRequest[] | null) ?? [];
+    // A banner for requests that appeared since the last check (not for the ones already there on opening).
+    if (seenRequests.current) {
+      for (const r of requests)
+        if (!seenRequests.current.has(r.id))
+          toast({ title: 'New ride request', body: `${r.pickup_area ?? 'Pickup'} → ${r.dropoff_area ?? 'Drop-off'} · ${money(r.offered_fare)}`, href: '/driver' });
+    }
+    seenRequests.current = new Set(requests.map((r) => r.id));
+    setOpen(requests);
     const { data: offers } = await supabase.from('ride_offers').select('*').eq('driver_id', me.id);
     setMyOffers((offers as RideOffer[]) ?? []);
     const [{ data: completed }, { data: myRatings }] = await Promise.all([
@@ -211,10 +221,10 @@ function OnDuty({ driver, me, onEditDocs, signOut }: { driver: Driver; me: Profi
     const doneList = (completed as Ride[]) ?? [];
     setDone(doneList);
     setRatedRides(new Set(((myRatings as Rating[]) ?? []).map((x) => x.ride_id)));
-    const riderIds = [...new Set([...rides, ...doneList].map((r) => r.rider_id))];
+    const riderIds = [...new Set(doneList.map((r) => r.rider_id))];
     if (riderIds.length) {
-      const { data: ps } = await supabase.from('profiles').select('*').in('id', riderIds);
-      setPeople(Object.fromEntries(((ps as Profile[]) ?? []).map((p) => [p.id, p])));
+      const { data: ps } = await supabase.rpc('ride_partners', { ids: riderIds });
+      setPeople(Object.fromEntries(((ps as Partner[] | null) ?? []).map((p) => [p.id, p])));
     }
     if (mine) {
       const { data: p } = await supabase.from('profiles').select('*').eq('id', mine.rider_id).maybeSingle();
@@ -226,13 +236,21 @@ function OnDuty({ driver, me, onEditDocs, signOut }: { driver: Driver; me: Profi
     load();
     const ch = supabase
       .channel('driver-rides')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'rides' }, () => load())
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'rides', filter: `driver_id=eq.${me.id}` }, () => load())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'ride_offers', filter: `driver_id=eq.${me.id}` }, () => load())
       .subscribe();
     return () => {
       supabase.removeChannel(ch);
     };
   }, [load, me.id]);
+
+  // Drivers cannot subscribe to other people's rides, so new requests are checked every 10 seconds
+  // while she is online (and phones also get a push notification for each new request).
+  useEffect(() => {
+    if (!driver.is_online) return;
+    const t = setInterval(load, 10000);
+    return () => clearInterval(t);
+  }, [driver.is_online, load]);
 
   // Share live location while online (only while the app is open).
   useEffect(() => {
@@ -285,8 +303,7 @@ function OnDuty({ driver, me, onEditDocs, signOut }: { driver: Driver; me: Profi
   }
 
   // Nearest pickups first; hide requests she passed on.
-  const here = driver.lat != null && driver.lng != null ? { lat: driver.lat, lng: driver.lng } : null;
-  const away = (r: Ride) => (here && r.pickup_lat != null && r.pickup_lng != null ? distanceKm(here, { lat: r.pickup_lat, lng: r.pickup_lng }) : 999);
+  const away = (r: OpenRequest) => (r.km_from_me != null ? Number(r.km_from_me) : 999);
   const visibleOpen = open
     .filter((r) => myOffers.find((o) => o.ride_id === r.id)?.status !== 'rejected')
     .sort((a, b) => away(a) - away(b));
@@ -368,7 +385,6 @@ function OnDuty({ driver, me, onEditDocs, signOut }: { driver: Driver; me: Profi
             <RequestCard
               key={r.id}
               ride={r}
-              rider={people[r.rider_id]}
               myOffer={myOffers.find((o) => o.ride_id === r.id)}
               driver={driver}
               pricing={pricing}
@@ -400,8 +416,8 @@ function OnDuty({ driver, me, onEditDocs, signOut }: { driver: Driver; me: Profi
 // One open request: accept at the rider's price, send a counter-offer, or pass.
 // The rules (her minimum, the platform minimum, counter limits) come from src/pricing/negotiation.ts
 // and are enforced again by the server.
-function RequestCard({ ride, rider, myOffer, driver, pricing, onDone }: {
-  ride: Ride; rider?: Profile; myOffer?: RideOffer; driver: Driver; pricing: PricingConfig; onDone: () => void;
+function RequestCard({ ride, myOffer, driver, pricing, onDone }: {
+  ride: OpenRequest; myOffer?: RideOffer; driver: Driver; pricing: PricingConfig; onDone: () => void;
 }) {
   const limits = {
     recommended: Number(ride.recommended_fare ?? ride.offered_fare),
@@ -421,9 +437,16 @@ function RequestCard({ ride, rider, myOffer, driver, pricing, onDone }: {
   const tooLowForMe = floor > limits.max_counter; // her own minimum is above anything this trip can pay
   const [showCounter, setShowCounter] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
-  const here = driver.lat != null && driver.lng != null && ride.pickup_lat != null && ride.pickup_lng != null
-    ? distanceKm({ lat: driver.lat, lng: driver.lng }, { lat: ride.pickup_lat, lng: ride.pickup_lng }) * 1.3
-    : null;
+  const here = ride.km_from_me != null ? Number(ride.km_from_me) : null;
+  const pickup = ride.pickup_street && ride.pickup_street !== ride.pickup_area
+    ? `${ride.pickup_street}, ${ride.pickup_area ?? ''}`.replace(/, $/, '')
+    : ride.pickup_area ?? 'Pickup';
+  const who = (
+    [[ride.women, 'woman', 'women'], [ride.girls, 'girl', 'girls'], [ride.men, 'man', 'men'], [ride.boys, 'boy', 'boys']] as const
+  )
+    .filter(([n]) => n > 0)
+    .map(([n, one, many]) => `${n} ${n === 1 ? one : many}`)
+    .join(', ');
 
   async function send(amount: number, key: string) {
     if (key === 'counter') {
@@ -451,8 +474,8 @@ function RequestCard({ ride, rider, myOffer, driver, pricing, onDone }: {
     <Card style={pending ? { borderColor: colors.accent } : undefined}>
       <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 12 }}>
         <View style={{ flexShrink: 1 }}>
-          <Text style={{ fontWeight: '600', color: colors.ink }}>Pickup: {ride.pickup_text}</Text>
-          <Text style={{ fontWeight: '600', color: colors.ink, marginTop: 2 }}>Drop-off: {ride.dropoff_text}</Text>
+          <Text style={{ fontWeight: '600', color: colors.ink }}>Pickup: {pickup}</Text>
+          <Text style={{ fontWeight: '600', color: colors.ink, marginTop: 2 }}>Drop-off: {ride.dropoff_area ?? 'In Windhoek'}</Text>
         </View>
         <View style={{ alignItems: 'flex-end' }}>
           <Text style={{ fontSize: 22, fontWeight: '700', color: colors.ink }}>{money(offered)}</Text>
@@ -461,23 +484,19 @@ function RequestCard({ ride, rider, myOffer, driver, pricing, onDone }: {
       </View>
       <Text style={s.hint}>
         Trip {ride.distance_km != null ? `${Number(ride.distance_km).toFixed(1)} km · ${Math.round(Number(ride.duration_min ?? 0))} min` : 'distance unknown'}
-        {here != null ? ` · pickup about ${here.toFixed(1)} km from you` : ''}
+        {here != null ? ` · pickup about ${here} km from you` : ''}
       </Text>
       <Text style={s.hint}>
         Recommended {money(limits.recommended)} · you would earn {money(driverEarnings(pricing, offered))} after {pricing.commission_pct}% commission
       </Text>
       <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center', marginTop: 4 }}>
-        <Text style={{ color: colors.ink, fontSize: 13 }}>{rider?.full_name ?? 'Rider'}</Text>
-        <RatingBadge avg={rider?.rating_avg} count={rider?.rating_count} />
+        <Text style={{ color: colors.ink, fontSize: 13 }}>{ride.rider_first_name ?? 'Rider'}</Text>
+        <RatingBadge avg={ride.rider_rating_avg} count={ride.rider_rating_count} />
       </View>
       <Text style={s.hint}>
-        {ride.passengers.length} passenger{ride.passengers.length > 1 ? 's' : ''}:{' '}
-        {ride.passengers.map((p) => `${p.name} (${PASSENGER_LABEL[p.type].toLowerCase()})`).join(', ')}
+        {ride.passenger_count} passenger{ride.passenger_count > 1 ? 's' : ''}: {who} · {PAYMENT_LABEL[ride.payment_method]}
       </Text>
-      <Text style={s.hint}>
-        {PAYMENT_LABEL[ride.payment_method]}
-        {ride.notes ? ` · ${ride.notes}` : ''}
-      </Text>
+      <Text style={s.hint}>You see the full address, names and notes once the rider chooses you.</Text>
 
       {declined && !showCounter && (
         <Note>The rider declined your price of {money(declined.amount)}. You can accept her price, send another price, or pass.</Note>
@@ -552,11 +571,11 @@ function MinimumFare({ driver, pricing }: { driver: Driver; pricing: PricingConf
 }
 
 // After a trip: confirm the fare was paid and rate the rider.
-function FinishUp({ ride, rider, rated, onDone }: { ride: Ride; rider?: Profile; rated: boolean; onDone: () => void }) {
+function FinishUp({ ride, rider, rated, onDone }: { ride: Ride; rider?: Partner; rated: boolean; onDone: () => void }) {
   const [busy, setBusy] = useState(false);
   return (
     <Card title={`Finish up · ${ride.code}`}>
-      <Row label="Rider" value={rider?.full_name ?? '…'} />
+      <Row label="Rider" value={rider?.first_name ?? '…'} />
       <Row label="Trip" value={`${ride.pickup_area ?? ride.pickup_text} → ${ride.dropoff_area ?? ride.dropoff_text}`} />
       <Row label="Fare" value={`${money(ride.fare)} · ${PAYMENT_LABEL[ride.payment_method]}`} />
       {!ride.paid ? (
@@ -580,7 +599,7 @@ function FinishUp({ ride, rider, rated, onDone }: { ride: Ride; rider?: Profile;
       {!rated && (
         <View style={{ marginTop: 12 }}>
           <RateBox
-            title={`Rate ${rider?.full_name.split(' ')[0] ?? 'the rider'}`}
+            title={`Rate ${rider?.first_name ?? 'the rider'}`}
             onSubmit={async (stars, comment) => {
               const { error } = await supabase.rpc('rate_ride', { ride: ride.id, stars, comment });
               if (error) showDialog('Could not send rating', errorText(error));
