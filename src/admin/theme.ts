@@ -267,9 +267,16 @@ a.adm-kpi:hover { border-color:${t.primary}; }
 .adm-timeline li[data-kind="note"] b { font-weight:500; }
 .adm-quote { margin:12px 0 0; padding:10px 12px; background:${t.bg}; border-radius:6px; font-size:14px; }
 .adm-linklike { appearance:none; background:none; border:0; padding:0; font:inherit; font-size:13px; color:${t.primary}; cursor:pointer; text-decoration:underline; }
+.adm-seg button { white-space:nowrap; }
+.adm-check { display:inline-flex; gap:8px; align-items:center; font-size:14px; color:${t.ink}; cursor:pointer; }
+.adm-check input[type="checkbox"] { width:16px; height:16px; accent-color:${t.primary}; margin:0; }
+.adm-check .adm-input { height:36px; }
+.adm-tl-cancel b { color:${t.danger}; }
 @media (max-width:1100px) { .adm-detail { grid-template-columns:minmax(0,1fr); } }
 @media (max-width:767px) {
   .adm-dtable .adm-hide-md { display:none; }
+  .adm-toolbar .adm-seg { max-width:100%; overflow-x:auto; }
+  .adm-toolbar .adm-seg button { padding:0 10px; }
   .adm-profile { flex-wrap:wrap; }
   .adm-actions { margin-left:0; width:100%; }
   .adm-dl { grid-template-columns:1fr; gap:2px 0; }

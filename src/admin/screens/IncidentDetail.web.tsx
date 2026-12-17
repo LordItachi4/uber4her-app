@@ -167,7 +167,12 @@ export default function IncidentDetail() {
             <section className="adm-card" aria-labelledby="inc-ride">
               <h3 id="inc-ride">The ride</h3>
               <dl className="adm-dl">
-                <dt>Booking</dt><dd className="adm-mono">{d.ride.code}</dd>
+                <dt>Booking</dt>
+                <dd className="adm-mono">
+                  {can('rides.view') ? (
+                    <a href={adminHref(`/admin/rides/${d.ride.id}`)} onClick={(e) => go(e, `/admin/rides/${d.ride!.id}`)} style={{ color: t.primary }}>{d.ride.code}</a>
+                  ) : d.ride.code}
+                </dd>
                 <dt>Ride status</dt><dd>{RIDE_STATUS[d.ride.status] ?? d.ride.status}</dd>
                 <dt>Pickup</dt><dd>{d.ride.pickup_text}</dd>
                 <dt>Drop-off</dt><dd>{d.ride.dropoff_text}</dd>

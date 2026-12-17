@@ -24,3 +24,17 @@ export function IncidentStatusBadge({ status }: { status: string }) {
   const s = INCIDENT[status] ?? { label: status, tone: 'neutral' };
   return <span className={`adm-badge adm-badge-${s.tone}`}>{s.label}</span>;
 }
+
+const RIDE: Record<string, { label: string; tone: string }> = {
+  requested: { label: 'Looking for a driver', tone: 'warning' },
+  accepted: { label: 'Driver on the way', tone: 'info' },
+  arrived: { label: 'Driver arrived', tone: 'info' },
+  in_progress: { label: 'On the trip', tone: 'info' },
+  completed: { label: 'Completed', tone: 'success' },
+  cancelled: { label: 'Cancelled', tone: 'neutral' },
+};
+
+export function RideStatusBadge({ status, scheduled }: { status: string; scheduled?: boolean }) {
+  const s = scheduled ? { label: 'Scheduled', tone: 'neutral' } : RIDE[status] ?? { label: status, tone: 'neutral' };
+  return <span className={`adm-badge adm-badge-${s.tone}`}>{s.label}</span>;
+}
