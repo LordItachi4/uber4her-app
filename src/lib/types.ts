@@ -67,6 +67,7 @@ export type Ride = {
   fare: number | null;
   paid?: boolean;
   paid_at?: string | null;
+  completed_at?: string | null;
   quote_id?: string | null;
   recommended_fare?: number | null;
   minimum_fare?: number | null;

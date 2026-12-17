@@ -95,6 +95,7 @@ const db: Tables = {
       passengers: [{ name: 'Anna Shikongo', type: 'woman' }], trusted_contact_name: null, trusted_contact_phone: null,
       notes: null, status: 'completed', cancelled_by: null, cancel_reason: null, fare: pastPrices.recommended_fare,
       commission_pct: 10, driver_earnings: driverEarnings({ commission_pct: 10 }, pastPrices.recommended_fare), created_at: ago(60 * 26),
+      completed_at: ago(60 * 26 - 18),
     },
     {
       id: 'r-open', code: 'B4M9XT', rider_id: IDS.ndapewa, driver_id: null, pickup_area: 'Grove Mall / Kleine Kuppe',
@@ -120,6 +121,32 @@ const db: Tables = {
   fare_change_requests: [],
 };
 
+// Older sample trips (Ndapewa with Hilma) so the admin Overview has a week of history to chart.
+// Sample data only: shown under the "Sample data" badge. Neither account can sign in to the preview.
+const HISTORY: [number, 'completed' | 'cancelled', string, string][] = [
+  [6 * 24 + 9, 'completed', 'Katutura', 'Windhoek CBD'], [6 * 24 + 4, 'completed', 'Olympia', 'Maerua Mall'],
+  [5 * 24 + 7, 'cancelled', 'Eros', 'Klein Windhoek'], [5 * 24 + 2, 'completed', 'Windhoek CBD', 'Pioneers Park'],
+  [4 * 24 + 8, 'completed', 'Khomasdal', 'Windhoek CBD'], [4 * 24 + 5, 'completed', 'Ludwigsdorf', 'Grove Mall'],
+  [4 * 24 + 1, 'completed', 'Wanaheda', 'Katutura'], [3 * 24 + 6, 'cancelled', 'Academia', 'UNAM'],
+  [2 * 24 + 10, 'completed', 'Hochland Park', 'Maerua Mall'], [2 * 24 + 3, 'completed', 'Windhoek West', 'Eros'],
+  [3 * 24 + 2, 'completed', 'Kleine Kuppe', 'Olympia'], [8, 'completed', 'Pionierspark', 'Windhoek CBD'],
+];
+HISTORY.forEach(([hoursAgo, status, from, to], i) => {
+  const a = { lat: -22.57 - (i % 4) * 0.01, lng: 17.06 + (i % 3) * 0.015 };
+  const b = { lat: -22.56 - (i % 3) * 0.012, lng: 17.09 - (i % 2) * 0.01 };
+  const p = seedPrices(a, b, new Date(Date.now() - hoursAgo * 3600e3));
+  const done = status === 'completed';
+  db.rides.push({
+    id: `r-hist-${i}`, code: `H${String(i + 1).padStart(2, '0')}SMP`, rider_id: IDS.ndapewa, driver_id: done ? IDS.hilma : null,
+    pickup_area: from, pickup_text: from, pickup_lat: a.lat, pickup_lng: a.lng, dropoff_area: to, dropoff_text: to, dropoff_lat: b.lat, dropoff_lng: b.lng,
+    ...p, offered_fare: p.recommended_fare, paid: done && i % 3 !== 0, scheduled_at: null, payment_method: 'cash',
+    passengers: [{ name: 'Ndapewa Haufiku', type: 'woman' }], trusted_contact_name: null, trusted_contact_phone: null, notes: null,
+    status, cancelled_by: done ? null : 'rider', cancel_reason: done ? null : 'Plans changed', fare: done ? p.recommended_fare : null,
+    commission_pct: done ? 10 : null, driver_earnings: done ? driverEarnings({ commission_pct: 10 }, p.recommended_fare) : null,
+    created_at: ago(hoursAgo * 60), completed_at: done ? ago(hoursAgo * 60 - Math.round(p.duration_min + 6)) : null,
+  });
+});
+
 // History for the seed trips.
 let eventSeq = 0;
 function logEvent(ride: string, role: NegotiationEvent['actor_role'], action: NegotiationEvent['action'], amount: number | null, details: Row = {}, actor: string | null = me, at?: string) {
@@ -132,6 +159,8 @@ logEvent('r-past', 'driver', 'driver_accepted', pastFare, {}, IDS.maria, ago(60 
 logEvent('r-past', 'rider', 'rider_accepted', pastFare, { driver_id: IDS.maria }, IDS.anna, ago(60 * 26 - 2));
 logEvent('r-past', 'system', 'fare_agreed', pastFare, { commission_pct: 10 }, null, ago(60 * 26 - 2));
 logEvent('r-open', 'rider', 'requested', openOffer, { recommended: openPrices.recommended_fare, minimum: openPrices.minimum_fare }, IDS.ndapewa, ago(3));
+for (const r of db.rides.filter((x) => x.id.startsWith('r-hist-') && x.status === 'cancelled'))
+  logEvent(r.id, 'rider', 'cancelled', null, { reason: r.cancel_reason }, IDS.ndapewa, new Date(new Date(r.created_at).getTime() + 4 * 60000).toISOString());
 
 const cfg = () => db.pricing_config[0] as PricingConfig;
 function market() {
@@ -466,6 +495,79 @@ const OWNER_PERMISSIONS = [
   'notifications.send', 'settings.pricing', 'settings.commission', 'admins.manage', 'audit.view', 'classic.use',
 ];
 
+// ---------- Admin Overview (012_admin_overview.sql), mirrored for the preview. Sample data only. ----------
+const WINDHOEK_MS = 2 * 3600e3; // Africa/Windhoek is UTC+2 all year
+const ACTIVE = ['requested', 'accepted', 'arrived', 'in_progress'];
+const doneAt = (r: Ride) => (r.status === 'completed' ? r.completed_at ?? r.created_at : null);
+const commission = (r: Ride) => (r.fare ?? 0) - (r.driver_earnings ?? r.fare ?? 0);
+function adminRpc(name: string, args: Row) {
+  if (profileOf(me)?.role !== 'admin') return { data: null, error: { message: 'Admins only', code: '42501' } };
+  const t = (x: string | null | undefined) => (x ? new Date(x).getTime() : NaN);
+  if (name === 'admin_overview' || name === 'admin_ride_series') {
+    const from = t(args.p_from), to = t(args.p_to);
+    if (!(to > from) || to - from > 400 * 86400e3) return err('Choose a valid period');
+    const inP = (x: string | null | undefined) => t(x) >= from && t(x) < to;
+    const done = db.rides.filter((r) => r.status === 'completed' && inP(doneAt(r)));
+    if (name === 'admin_overview') {
+      const req = db.rides.filter((r) => inP(r.created_at));
+      return { data: {
+        total_rides: req.length, completed_rides: req.filter((r) => r.status === 'completed').length,
+        cancelled_rides: req.filter((r) => r.status === 'cancelled').length, open_rides: req.filter((r) => ACTIVE.includes(r.status)).length,
+        active_rides: db.rides.filter((r) => ACTIVE.includes(r.status)).length,
+        online_drivers: db.drivers.filter((d) => d.status === 'approved' && d.is_online && Date.now() - t(d.location_at) < 5 * 60000).length,
+        approved_drivers: db.drivers.filter((d) => d.status === 'approved').length,
+        registered_passengers: db.profiles.filter((p) => p.role === 'rider').length,
+        new_passengers: db.profiles.filter((p) => p.role === 'rider' && inP((p as Row).created_at)).length,
+        pending_verifications: db.drivers.filter((d) => d.status === 'pending').length,
+        trip_value: done.reduce((n, r) => n + (r.fare ?? 0), 0), commission_owed: done.reduce((n, r) => n + commission(r), 0),
+        paid_trips: done.filter((r) => r.paid).length, unpaid_trips: done.filter((r) => !r.paid).length,
+        open_sos: db.incidents.filter((i) => i.kind === 'sos' && !i.resolved).length,
+        open_reports: db.incidents.filter((i) => i.kind === 'report' && !i.resolved).length,
+        from: args.p_from, to: args.p_to, as_of: new Date().toISOString(),
+      }, error: null };
+    }
+    const step = to - from <= 2 * 86400e3 ? 3600e3 : 86400e3;
+    const floor = (ms: number) => Math.floor((ms + WINDHOEK_MS) / step) * step - WINDHOEK_MS;
+    const rows: Row[] = [];
+    for (let b = floor(from); b <= floor(to - 1); b += step) {
+      const inB = (x: string | null | undefined) => floor(t(x)) === b;
+      const req = db.rides.filter((r) => inP(r.created_at) && inB(r.created_at));
+      const fin = done.filter((r) => inB(doneAt(r)));
+      rows.push({ bucket: new Date(b).toISOString(), requested: req.length, completed: req.filter((r) => r.status === 'completed').length,
+        cancelled: req.filter((r) => r.status === 'cancelled').length, trip_value: fin.reduce((n, r) => n + (r.fare ?? 0), 0),
+        commission_owed: fin.reduce((n, r) => n + commission(r), 0) });
+    }
+    return { data: rows, error: null };
+  }
+  if (name === 'admin_recent_activity') {
+    const n = Math.min(Math.max(Number(args.p_limit) || 20, 1), 100);
+    const trip = (r: Ride) => [r.pickup_area ?? 'pickup', r.dropoff_area ?? 'drop-off'].join(' to ');
+    const rows: Row[] = [
+      ...db.rides.map((r) => ({ at: r.created_at, kind: 'ride.requested', title: `Ride ${r.code} requested`, detail: trip(r), ref_type: 'ride', ref_id: r.id })),
+      ...db.rides.filter(doneAt).map((r) => ({ at: doneAt(r), kind: 'ride.completed', title: `Ride ${r.code} completed`, detail: trip(r), ref_type: 'ride', ref_id: r.id })),
+      ...db.negotiation_events.filter((e) => e.action === 'cancelled').map((e) => {
+        const r = db.rides.find((x) => x.id === e.ride_id);
+        return { at: e.created_at, kind: 'ride.cancelled', title: `Ride ${r?.code ?? ''} cancelled`, detail: `by ${e.actor_role}`, ref_type: 'ride', ref_id: e.ride_id };
+      }),
+      ...db.incidents.map((i) => ({ at: i.created_at, kind: `incident.${i.kind}`,
+        title: `${i.kind === 'sos' ? 'SOS' : 'Report'} from ${firstName(profileOf(i.reporter_id)?.full_name) ?? 'a user'}`,
+        detail: i.resolved ? 'Resolved' : 'Open', ref_type: 'incident', ref_id: String(i.id) })),
+    ];
+    return { data: rows.sort((a, b) => t(b.at) - t(a.at)).slice(0, n), error: null };
+  }
+  if (name === 'admin_live_map') {
+    return { data: {
+      drivers: db.drivers.filter((d) => d.status === 'approved' && d.is_online && d.lat != null && Date.now() - t(d.location_at) < 10 * 60000)
+        .map((d) => ({ id: d.id, first_name: firstName(profileOf(d.id)?.full_name), lat: d.lat, lng: d.lng, location_at: d.location_at,
+          on_trip: db.rides.some((r) => r.driver_id === d.id && ['accepted', 'arrived', 'in_progress'].includes(r.status)) })),
+      pickups: db.rides.filter((r) => ['requested', 'accepted', 'arrived'].includes(r.status) && r.pickup_lat != null)
+        .map((r) => ({ id: r.id, code: r.code, status: r.status, lat: r.pickup_lat, lng: r.pickup_lng })),
+      as_of: new Date().toISOString(),
+    }, error: null };
+  }
+  return err(`Unknown admin function ${name}`);
+}
+
 function rpc(name: string, args: Row) {
   const safe = privacyRpc(name, args);
   if (safe) return safe;
@@ -474,6 +576,7 @@ function rpc(name: string, args: Row) {
     const isAdmin = profileOf(me)?.role === 'admin';
     return { data: { is_admin_account: isAdmin, mfa_done: true, role: isAdmin ? 'owner' : null, permissions: isAdmin ? OWNER_PERMISSIONS : [] }, error: null };
   }
+  if (name.startsWith('admin_')) return adminRpc(name, args);
   if (name === 'quote_trip') {
     const { pickup_lat, pickup_lng, dropoff_lat, dropoff_lng } = args;
     if (![pickup_lat, pickup_lng, dropoff_lat, dropoff_lng].every(Number.isFinite)) return err('Choose a pickup and a drop-off');
@@ -627,7 +730,7 @@ function rpc(name: string, args: Row) {
     if (r.driver_id !== me) return err('Not your ride');
     const ok = (r.status === 'accepted' && args.new_status === 'arrived') || (r.status === 'arrived' && args.new_status === 'in_progress') || (r.status === 'in_progress' && args.new_status === 'completed');
     if (!ok) return err(`Cannot go from ${r.status} to ${args.new_status}`);
-    return rideUpdate(r, { status: args.new_status, fare: r.fare ?? args.final_fare ?? null, ...(args.new_status === 'completed' ? { paid: false } : {}) });
+    return rideUpdate(r, { status: args.new_status, fare: r.fare ?? args.final_fare ?? null, ...(args.new_status === 'completed' ? { paid: false, completed_at: new Date().toISOString() } : {}) });
   }
   if (name === 'cancel_ride') {
     if (['completed', 'cancelled'].includes(r.status)) return err('Ride already finished');

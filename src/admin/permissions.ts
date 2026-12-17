@@ -34,7 +34,7 @@ export type IconName =
 
 // The 11 sections in Benjamen's order, in five groups.
 export const NAV: NavItem[] = [
-  { key: '', label: 'Overview', group: 'Operate', icon: 'overview', needs: ['overview.view'], built: false, task: 'A2' },
+  { key: '', label: 'Overview', group: 'Operate', icon: 'overview', needs: ['overview.view'], built: true },
   { key: 'live', label: 'Live Operations', group: 'Operate', icon: 'live', needs: ['live.view'], built: false, task: 'A7' },
   { key: 'rides', label: 'Rides', group: 'Operate', icon: 'rides', needs: ['rides.view'], built: false, task: 'A5' },
   { key: 'passengers', label: 'Passengers', group: 'People', icon: 'passengers', needs: ['people.view'], built: false, task: 'A6' },
