@@ -24,6 +24,10 @@ export const t = {
   dangerBg: '#fde7ea',
   info: '#2f5d8a',
   infoBg: '#e8eff6',
+  // Chart series (validated for colour-blind separation with the dataviz palette checker). Grey = context only.
+  chartCompleted: '#1f6b3a',
+  chartCancelled: '#c46a1b',
+  chartOpen: '#c9d1cc',
   font: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif',
   sidebarWidth: 256,
   railWidth: 64,
@@ -148,6 +152,54 @@ export const ADMIN_CSS = `
   border-radius:6px; padding:8px 10px; }
 .adm-steps { margin:0 0 16px; padding-left:20px; color:${t.muted}; }
 .adm-steps li { margin-bottom:4px; }
+
+.adm-kpis { display:grid; grid-template-columns:repeat(4, minmax(0,1fr)); gap:16px; margin-bottom:24px; }
+.adm-kpi { background:${t.card}; border:1px solid ${t.line}; border-radius:8px; padding:16px 20px; display:flex; flex-direction:column; gap:6px;
+  min-height:112px; text-decoration:none; color:inherit; transition:border-color 150ms ease-out; }
+a.adm-kpi:hover { border-color:${t.primary}; }
+.adm-kpi-label { font-size:13px; color:${t.muted}; display:flex; align-items:center; gap:6px; }
+.adm-kpi-value { font-size:30px; font-weight:600; line-height:1.15; font-variant-numeric:tabular-nums; letter-spacing:-.01em; }
+.adm-kpi-sub { font-size:13px; color:${t.muted}; }
+.adm-kpi-alert .adm-kpi-value { color:${t.danger}; }
+.adm-kpi-error { font-size:13px; color:${t.danger}; }
+
+.adm-seg { display:inline-flex; border:1px solid ${t.line}; border-radius:6px; overflow:hidden; background:#fff; }
+.adm-seg button { border:0; background:transparent; padding:0 14px; height:34px; cursor:pointer; font-weight:500; color:${t.muted};
+  transition:background 150ms ease-out, color 150ms ease-out; }
+.adm-seg button + button { border-left:1px solid ${t.line}; }
+.adm-seg button[aria-pressed="true"] { background:${t.primarySoft}; color:${t.primary}; }
+
+.adm-row2 { display:grid; grid-template-columns:minmax(0,2fr) minmax(0,1fr); gap:24px; margin-bottom:24px; }
+.adm-cardhead { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:12px; }
+.adm-cardhead h3 { margin:0; flex:1 1 auto; white-space:nowrap; }
+.adm-cardsub { font-size:13px; color:${t.muted}; margin:-8px 0 12px; }
+.adm-legend { display:flex; gap:16px; font-size:13px; color:${t.muted}; flex-wrap:wrap; }
+.adm-legend span { display:inline-flex; align-items:center; gap:6px; }
+.adm-swatch { width:10px; height:10px; border-radius:2px; display:inline-block; }
+.adm-chart { position:relative; }
+.adm-chart svg { display:block; width:100%; overflow:visible; }
+.adm-axis { font-size:11px; fill:${t.muted}; font-variant-numeric:tabular-nums; }
+.adm-tip { position:absolute; pointer-events:none; background:${t.ink}; color:#fff; font-size:12px; padding:8px 10px; border-radius:6px;
+  white-space:nowrap; transform:translate(-50%, calc(-100% - 10px)); z-index:5; line-height:1.5; }
+.adm-tip b { font-weight:600; }
+.adm-linkbtn { background:none; border:0; padding:0; color:${t.primary}; cursor:pointer; font-size:13px; font-weight:500; }
+.adm-table { width:100%; border-collapse:collapse; font-size:13px; font-variant-numeric:tabular-nums; }
+.adm-table th, .adm-table td { text-align:right; padding:6px 8px; border-bottom:1px solid ${t.line}; }
+.adm-table th:first-child, .adm-table td:first-child { text-align:left; }
+.adm-table th { color:${t.muted}; font-weight:500; }
+
+.adm-activity { list-style:none; margin:0; padding:0; }
+.adm-activity li { display:flex; gap:12px; padding:10px 0; border-bottom:1px solid ${t.line}; }
+.adm-activity li:last-child { border-bottom:0; }
+.adm-act-icon { width:28px; height:28px; border-radius:50%; flex-shrink:0; display:flex; align-items:center; justify-content:center;
+  background:${t.bg}; color:${t.muted}; }
+.adm-act-title { font-weight:500; }
+.adm-act-meta { font-size:12px; color:${t.muted}; }
+.adm-scroll { max-height:420px; overflow-y:auto; }
+
+@media (max-width:1279px) { .adm-kpis { grid-template-columns:repeat(2, minmax(0,1fr)); } .adm-row2 { grid-template-columns:minmax(0,1fr); } }
+@media (max-width:767px) { .adm-kpis { grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:12px; } .adm-kpi-value { font-size:24px; }
+  .adm-pageheader { flex-direction:column; align-items:flex-start; } }
 
 .adm-backdrop { display:none; }
 

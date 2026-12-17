@@ -9,7 +9,7 @@ import { join } from 'node:path';
 const ADMIN_ONLY = [
   'adm-sidebar', // dashboard stylesheet
   'Set up your authenticator', // MFA screen
-  'Open current admin tools', // overview
+  'No data for this period', // overview charts
   'Current admin tools', // sidebar
   'Mark resolved', // classic alerts
   'Cannot approve yet', // classic driver checks
