@@ -1822,5 +1822,12 @@ grant execute on function public.admin_can(text) to authenticated;
 grant execute on function public.admin_role() to authenticated;
 grant execute on function public.admin_role_permissions(text) to authenticated;
 grant execute on function public.session_aal() to authenticated;
+-- Signed-out visitors (anon) get nothing at all on the new tables.
+do $$ begin
+  if exists (select 1 from pg_roles where rolname = 'anon') then
+    execute 'revoke all on public.admin_members, public.admin_audit_log from anon';
+    execute 'revoke all on sequence public.admin_audit_log_id_seq from anon';
+  end if;
+end $$;
 -- admin_member_role(uuid) takes any user id, so it stays internal (policies call it as the definer).
 -- write_admin_audit() stays internal: the app can never write to the audit log directly.
