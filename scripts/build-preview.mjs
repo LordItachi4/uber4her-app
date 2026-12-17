@@ -55,5 +55,13 @@ if (isPublic) {
   const toLive = `<script>if(location.pathname.indexOf('/uber4her-demo/app/')===0&&!${isLive})location.replace('/uber4her-demo/app/')</script>`;
   writeFileSync(join(outDir, '404.html'), isLive ? html : html.replace('<head>', '<head>' + toLive));
   writeFileSync(join(outDir, '.nojekyll'), '');
+  // GitHub Pages uses only the site's top-level 404.html, which sends every unknown /app/... path to the app's
+  // start page. Give each admin address its own copy of the page so /admin links and reloads open the dashboard.
+  const adminPaths = ['admin', 'admin/sign-in', 'admin/mfa', 'admin/classic', ...['live', 'rides', 'passengers', 'drivers',
+    'finance', 'safety', 'analytics', 'notifications', 'settings', 'admins'].map((k) => `admin/${k}`)];
+  for (const p of adminPaths) {
+    mkdirSync(join(outDir, p), { recursive: true });
+    writeFileSync(join(outDir, p, 'index.html'), html);
+  }
 }
 console.log(`${outDir}/index.html ${(html.length / 1e6).toFixed(2)} MB`);
