@@ -2,7 +2,7 @@ import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { colors } from '../components/ui';
-import { Text, View } from 'react-native';
+import { Platform, Text, View } from 'react-native';
 import { AlertsHost } from '../lib/alerts';
 import { AuthProvider } from '../lib/auth';
 import { DialogHost } from '../lib/dialog';
@@ -32,7 +32,8 @@ export default function RootLayout() {
           <Stack.Screen name="rider/index" options={{ title: 'Book a ride', headerBackVisible: false }} />
           <Stack.Screen name="rider/ride/[id]" options={{ title: 'Your ride' }} />
           <Stack.Screen name="driver/index" options={{ title: 'Driver', headerBackVisible: false }} />
-          <Stack.Screen name="admin/index" options={{ title: 'Admin', headerBackVisible: false }} />
+          {/* Web: the admin dashboard draws its own frame. Phone app: only a "use the web dashboard" message. */}
+          <Stack.Screen name="admin" options={{ title: 'Admin', headerShown: Platform.OS !== 'web', headerBackVisible: false }} />
         </Stack>
         <AlertsHost />
         <DialogHost />

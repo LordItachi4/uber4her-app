@@ -210,7 +210,8 @@ class Query implements PromiseLike<any> {
   private one: 'single' | 'maybe' | null = null;
   constructor(private table: keyof Tables) {}
 
-  select() { return this; }
+  private countOnly = false;
+  select(_cols?: string, o?: { count?: string; head?: boolean }) { this.countOnly = Boolean(o?.head); return this; }
   eq(col: string, v: unknown) { this.filters.push((r) => r[col] === v); return this; }
   in(col: string, vs: unknown[]) { this.filters.push((r) => vs.includes(r[col])); return this; }
   order(col: string, o?: { ascending?: boolean }) { this.sort = { col, asc: o?.ascending ?? true }; return this; }
@@ -227,6 +228,7 @@ class Query implements PromiseLike<any> {
   private shape(rows: Row[]) {
     if (this.one === 'single') return rows.length === 1 ? { data: { ...rows[0] }, error: null } : err('Row not found');
     if (this.one === 'maybe') return { data: rows[0] ? { ...rows[0] } : null, error: null };
+    if (this.countOnly) return { data: null, count: rows.length, error: null };
     return { data: rows.map((r) => ({ ...r })), error: null };
   }
 
@@ -458,9 +460,20 @@ function privacyRpc(name: string, args: Row): { data: unknown; error: null } | n
   return null;
 }
 
+const OWNER_PERMISSIONS = [
+  'overview.view', 'live.view', 'rides.view', 'rides.cancel', 'people.view', 'drivers.review', 'drivers.suspend', 'users.block',
+  'reveal.driver_docs', 'reveal.contact', 'safety.view', 'safety.manage', 'finance.view', 'finance.mark_paid', 'analytics.view',
+  'notifications.send', 'settings.pricing', 'settings.commission', 'admins.manage', 'audit.view', 'classic.use',
+];
+
 function rpc(name: string, args: Row) {
   const safe = privacyRpc(name, args);
   if (safe) return safe;
+  if (name === 'admin_whoami') {
+    // Demo admin acts as an owner who has done MFA (011_admin_foundation.sql). Sample data only.
+    const isAdmin = profileOf(me)?.role === 'admin';
+    return { data: { is_admin_account: isAdmin, mfa_done: true, role: isAdmin ? 'owner' : null, permissions: isAdmin ? OWNER_PERMISSIONS : [] }, error: null };
+  }
   if (name === 'quote_trip') {
     const { pickup_lat, pickup_lng, dropoff_lat, dropoff_lng } = args;
     if (![pickup_lat, pickup_lng, dropoff_lat, dropoff_lng].every(Number.isFinite)) return err('Choose a pickup and a drop-off');

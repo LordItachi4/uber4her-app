@@ -8,6 +8,7 @@ insert into auth.users values
  ('00000000-0000-0000-0000-0000000000b2','other@x','{"full_name":"Other rider","phone":"4"}'),
  ('00000000-0000-0000-0000-0000000000c1','driver@x','{"full_name":"Driver","phone":"3","role":"driver"}');
 update profiles set role = 'admin' where id = '00000000-0000-0000-0000-0000000000a1';
+do $$ begin if to_regclass('public.admin_members') is not null then insert into admin_members (user_id, role) values ('00000000-0000-0000-0000-0000000000a1', 'owner') on conflict do nothing; end if; end $$; -- 011
 set role authenticated;
 
 \echo '=== Driver applies with a selfie in her own folder ==='

@@ -20,6 +20,7 @@ insert into auth.users values
  ('00000000-0000-0000-0000-00000000000c','driver@x','{"full_name":"Driver C","phone":"3","role":"driver"}'),
  ('00000000-0000-0000-0000-00000000000e','driver2@x','{"full_name":"Driver E","phone":"5","role":"driver"}');
 update profiles set role = 'admin' where id = '00000000-0000-0000-0000-00000000000a';
+do $$ begin if to_regclass('public.admin_members') is not null then insert into admin_members (user_id, role) values ('00000000-0000-0000-0000-00000000000a', 'owner') on conflict do nothing; end if; end $$; -- 011
 -- Test setup rows: skip the approval triggers (selfie, ID and clearance checks are tested elsewhere).
 set session_replication_role = replica;
 insert into drivers (id,car_make,car_colour,plate,permit_number,permit_expiry,prdp_expiry,roadworthy_expiry,insurance_expiry,police_clearance_date,status,is_online,min_fare,licence_expiry) values

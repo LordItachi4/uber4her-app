@@ -8,6 +8,7 @@ insert into auth.users values
  ('00000000-0000-0000-0000-0000000000d1','d1@x','{"full_name":"Driver One","phone":"3","role":"driver"}'),
  ('00000000-0000-0000-0000-0000000000d2','d2@x','{"full_name":"Driver Two","phone":"4","role":"driver"}');
 update profiles set role = 'admin' where id = '00000000-0000-0000-0000-0000000000a9';
+do $$ begin if to_regclass('public.admin_members') is not null then insert into admin_members (user_id, role) values ('00000000-0000-0000-0000-0000000000a9', 'owner') on conflict do nothing; end if; end $$; -- 011
 select id_birth_date('90010100123') as born_1990, id_birth_date('12345') as bad, id_birth_date('90133100123') as bad_month;
 set role authenticated;
 
