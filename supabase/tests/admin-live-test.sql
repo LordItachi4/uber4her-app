@@ -1,5 +1,5 @@
 -- Tests for 017_admin_live.sql: the live board (who may see it, which drivers and rides are in which list, no
--- phone numbers), the watch list, admin_mark_paid, the change signals, and that admins no longer read raw rows.
+-- phone numbers), the watch list, admin_mark_paid (with the note added in 018), the change signals, and that admins no longer read raw rows.
 -- Run on a fresh database with schema.sql and ALL migrations (see privacy-test.sql for the commands), then:
 --   psql -d p -v ON_ERROR_STOP=1 -f supabase/tests/admin-live-test.sql
 -- The last line is "ALL LIVE CHECKS PASSED" when everything holds.
@@ -156,14 +156,14 @@ select pg_temp.check((select j->'low_drivers' = 'null'::jsonb and jsonb_array_le
 
 -- ---------- Mark paid ----------
 select pg_temp.as_user('00000000-0000-0000-0000-000000000005');
-select pg_temp.check(pg_temp.fails($$select admin_mark_paid('00000000-0000-0000-0000-000000000104')$$), 'support cannot mark a trip paid');
+select pg_temp.check(pg_temp.fails($$select admin_mark_paid('00000000-0000-0000-0000-000000000104', 'Driver confirmed cash by phone')$$), 'support cannot mark a trip paid');
 select pg_temp.as_user('00000000-0000-0000-0000-000000000001');
-select pg_temp.check(pg_temp.fails($$select admin_mark_paid('00000000-0000-0000-0000-000000000104')$$), 'operations cannot mark a trip paid');
+select pg_temp.check(pg_temp.fails($$select admin_mark_paid('00000000-0000-0000-0000-000000000104', 'Driver confirmed cash by phone')$$), 'operations cannot mark a trip paid');
 select pg_temp.as_user('00000000-0000-0000-0000-00000000000f');
 select pg_temp.check((select j = '{"id": "00000000-0000-0000-0000-000000000104", "paid": true}'::jsonb
-  from admin_mark_paid('00000000-0000-0000-0000-000000000104') j), 'finance marks it paid and gets back only the id');
-select pg_temp.check(pg_temp.fails($$select admin_mark_paid('00000000-0000-0000-0000-000000000104')$$), 'marking it paid twice is refused');
-select pg_temp.check(pg_temp.fails($$select admin_mark_paid('00000000-0000-0000-0000-000000000101')$$), 'a trip under way cannot be marked paid');
+  from admin_mark_paid('00000000-0000-0000-0000-000000000104', 'Driver confirmed cash by phone') j), 'finance marks it paid and gets back only the id');
+select pg_temp.check(pg_temp.fails($$select admin_mark_paid('00000000-0000-0000-0000-000000000104', 'Driver confirmed cash by phone')$$), 'marking it paid twice is refused');
+select pg_temp.check(pg_temp.fails($$select admin_mark_paid('00000000-0000-0000-0000-000000000101', 'Driver confirmed cash by phone')$$), 'a trip under way cannot be marked paid');
 reset role;
 select pg_temp.check((select count(*) = 1 from admin_audit_log where target_id = '00000000-0000-0000-0000-000000000104'
   and admin_role = 'finance'), 'marking paid is in the audit log');

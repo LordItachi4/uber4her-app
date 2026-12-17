@@ -39,7 +39,7 @@ export const NAV: NavItem[] = [
   { key: 'rides', label: 'Rides', group: 'Operate', icon: 'rides', needs: ['rides.view'], built: true, task: 'A5' },
   { key: 'passengers', label: 'Passengers', group: 'People', icon: 'passengers', needs: ['people.view'], built: true, task: 'A6' },
   { key: 'drivers', label: 'Drivers', group: 'People', icon: 'drivers', needs: ['people.view'], built: true, task: 'A3' },
-  { key: 'finance', label: 'Payments & Finance', group: 'Money', icon: 'finance', needs: ['finance.view'], built: false, task: 'A8' },
+  { key: 'finance', label: 'Payments & Finance', group: 'Money', icon: 'finance', needs: ['finance.view'], built: true, task: 'A8' },
   { key: 'safety', label: 'Safety & Incidents', group: 'Safety', icon: 'safety', needs: ['safety.view'], built: true, task: 'A4' },
   { key: 'analytics', label: 'Analytics & Reports', group: 'Insights', icon: 'analytics', needs: ['analytics.view'], built: false, task: 'A12' },
   { key: 'notifications', label: 'Notifications', group: 'Platform', icon: 'notifications', needs: ['notifications.send'], built: false, task: 'A11' },

@@ -519,7 +519,7 @@ export async function liveBoard(): Promise<LiveBoard> {
   return data as LiveBoard;
 }
 
-// ---------- Classic screen (017_admin_live.sql), until the Finance page replaces it ----------
+// ---------- Classic screen (017_admin_live.sql). Since A8 it shows only low-rated drivers and Pricing ----------
 
 export type WatchList = {
   low_drivers: { id: string; full_name: string; rating_avg: number; rating_count: number }[] | null; // null without people.view
@@ -534,7 +534,114 @@ export async function watchList(): Promise<WatchList> {
   return data as WatchList;
 }
 
-export async function markPaid(rideId: string): Promise<void> {
-  const { error } = await supabase.rpc('admin_mark_paid', { ride: rideId });
+// ---------- Payments & Finance (Task A8, supabase/migrations/018_admin_finance.sql) ----------
+// The platform does not collect money yet: riders pay drivers directly. "Trip value" is what riders paid drivers,
+// "commission owed" is what drivers owe the platform. Only completed trips with an agreed fare count.
+
+export type FinanceRange = { from: Date | null; to: Date | null }; // null = no limit on that side
+
+export type FinanceSummary = {
+  trips: number;
+  trip_value: number;
+  commission_owed: number;
+  driver_earnings: number;
+  paid_trips: number;
+  unpaid_trips: number;
+  unpaid_value: number;
+  by_method: Partial<Record<PaymentMethod, { trips: number; trip_value: number }>>;
+  as_of: string;
+};
+
+export type FinanceTab = 'unpaid' | 'paid' | 'all';
+export type FinanceTrip = {
+  id: string;
+  code: string;
+  completed_at: string;
+  rider_name: string | null;
+  driver_id: string | null;
+  driver_name: string | null;
+  payment_method: PaymentMethod;
+  fare: number;
+  commission_pct: number | null;
+  commission: number;
+  driver_earnings: number;
+  paid: boolean;
+  paid_at: string | null;
+};
+export type FinanceTrips = { rows: FinanceTrip[]; total: number; page: number; per_page: number; counts: Record<FinanceTab, number> };
+
+export type DriverStatement = {
+  driver_id: string;
+  driver_name: string;
+  trips: number;
+  trip_value: number;
+  commission_owed: number;
+  driver_earnings: number;
+  unpaid_trips: number;
+  last_trip: string;
+};
+export type DriverStatements = { rows: DriverStatement[]; total: number; page: number; per_page: number };
+
+export type FinanceExportRow = {
+  code: string;
+  completed_at: string;
+  rider: string | null;
+  driver: string | null;
+  payment_method: PaymentMethod;
+  fare: number;
+  commission_pct: number | null;
+  commission: number;
+  driver_earnings: number;
+  paid: boolean;
+  paid_at: string | null;
+};
+
+const iso = (d: Date | null) => (d ? d.toISOString() : null);
+const n = (v: unknown) => Number(v ?? 0);
+
+export async function financeSummary(r: FinanceRange): Promise<FinanceSummary> {
+  const { data, error } = await supabase.rpc('admin_finance_summary', { p_from: iso(r.from), p_to: iso(r.to) });
+  if (error) throw error;
+  const d = data as FinanceSummary;
+  const by: FinanceSummary['by_method'] = {};
+  for (const [k, v] of Object.entries(d.by_method ?? {})) by[k as PaymentMethod] = { trips: n(v?.trips), trip_value: n(v?.trip_value) };
+  return {
+    ...d, trip_value: n(d.trip_value), commission_owed: n(d.commission_owed), driver_earnings: n(d.driver_earnings),
+    unpaid_value: n(d.unpaid_value), by_method: by,
+  };
+}
+
+export async function financeTrips(tab: FinanceTab, r: FinanceRange, payment: PaymentMethod | null, search: string, page: number): Promise<FinanceTrips> {
+  const { data, error } = await supabase.rpc('admin_finance_trips', {
+    p_tab: tab, p_from: iso(r.from), p_to: iso(r.to), p_payment: payment, p_search: search || null, p_page: page,
+  });
+  if (error) throw error;
+  const d = data as FinanceTrips;
+  return {
+    ...d,
+    rows: d.rows.map((x) => ({ ...x, fare: n(x.fare), commission: n(x.commission), driver_earnings: n(x.driver_earnings) })),
+  };
+}
+
+export async function driverStatements(r: FinanceRange, search: string, page: number): Promise<DriverStatements> {
+  const { data, error } = await supabase.rpc('admin_driver_statements', { p_from: iso(r.from), p_to: iso(r.to), p_search: search || null, p_page: page });
+  if (error) throw error;
+  const d = data as DriverStatements;
+  return {
+    ...d,
+    rows: d.rows.map((x) => ({ ...x, trip_value: n(x.trip_value), commission_owed: n(x.commission_owed), driver_earnings: n(x.driver_earnings) })),
+  };
+}
+
+/** Up to 5000 completed trips in the period. The database records every download in the audit log. */
+export async function financeExport(from: Date, to: Date): Promise<FinanceExportRow[]> {
+  const { data, error } = await supabase.rpc('admin_finance_export', { p_from: from.toISOString(), p_to: to.toISOString() });
+  if (error) throw error;
+  return (data as FinanceExportRow[]) ?? [];
+}
+
+/** Needs finance.mark_paid and a note of 10 to 300 characters (saved in the audit log). */
+export async function markPaid(rideId: string, note: string): Promise<void> {
+  const { error } = await supabase.rpc('admin_mark_paid', { ride: rideId, note });
   if (error) throw error;
 }

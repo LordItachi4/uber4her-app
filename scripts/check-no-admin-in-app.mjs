@@ -19,7 +19,8 @@ const ADMIN_ONLY = [
   'Keep her active', // passenger block dialog
   'Cannot be approved yet', // driver page
   'Search by name, number plate or permit number', // drivers list
-  'Payment not confirmed', // classic finance
+  'How do you know it was paid?', // finance mark-paid dialog
+  'Driver statements', // finance page
   'Nothing on the map right now', // live operations
   'Show her ride', // live operations drawer
 ];
