@@ -106,7 +106,11 @@ export default function RideDetail() {
             <h3 id="ride-people">People</h3>
             <dl className="adm-dl">
               <dt>Rider</dt>
-              <dd>{d.rider.name}{d.rider.rating_count ? <span className="adm-field-hint">★ {Number(d.rider.rating_avg).toFixed(1)} ({d.rider.rating_count})</span> : null}</dd>
+              <dd>
+                {can('people.view') ? (
+                  <a href={adminHref(`/admin/passengers/${d.rider.id}`)} onClick={(e) => go(e, `/admin/passengers/${d.rider.id}`)} style={{ color: t.primary }}>{d.rider.name}</a>
+                ) : d.rider.name}
+                {d.rider.rating_count ? <span className="adm-field-hint">★ {Number(d.rider.rating_avg).toFixed(1)} ({d.rider.rating_count})</span> : null}</dd>
               <dt>Rider's phone</dt>
               <dd><MaskedValue masked={d.rider.phone_masked} what="phone number" allowed={canReveal} reveal={reveal('rider')} /></dd>
               {d.driver ? (

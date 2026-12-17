@@ -13,7 +13,8 @@ type Tab = 'watch' | 'pricing';
 // inside the new dashboard until the Safety, Rides, Finance and Settings pages replace them.
 // The Drivers tab moved to the Drivers page in Task A3, the Alerts tab to Safety & Incidents in Task A4 and the
 // Rides tab to the Rides page in Task A5 (admins can no longer edit drivers or incidents directly, and cancel
-// rides only through admin_cancel_ride with a reason). The low-ratings and unpaid lists stay until A6 / A8.
+// rides only through admin_cancel_ride with a reason). Low-rated passengers moved to Passengers in A6; low-rated
+// drivers and the unpaid list stay here until later tasks.
 // Their changes are recorded in admin_audit_log by database triggers (011_admin_foundation.sql).
 export default function ClassicAdmin() {
   const [tab, setTab] = useState<Tab>('watch');
@@ -46,7 +47,7 @@ export default function ClassicAdmin() {
 
   return (
     <View style={{ maxWidth: 880, gap: 4 }}>
-      <Note tone="info">These are the admin tools from the phone app, kept here until the new pages replace them. Rides, Drivers and Safety & Incidents now have their own pages in the sidebar. Every change you make is recorded in the audit log.</Note>
+      <Note tone="info">These are the admin tools from the phone app, kept here until the new pages replace them. Rides, Passengers, Drivers and Safety & Incidents now have their own pages in the sidebar. Every change you make is recorded in the audit log.</Note>
       <Choice<Tab>
         options={[
           { value: 'watch', label: 'Ratings & payments' },
@@ -71,18 +72,19 @@ export default function ClassicAdmin() {
 
 // People with low ratings and trips whose payment was never confirmed.
 function WatchList({ people, rides, onChange }: { people: Profile[]; rides: Ride[]; onChange: () => void }) {
-  const low = people.filter((p) => (p.rating_count ?? 0) >= 3 && Number(p.rating_avg) < 3.5);
+  // Passengers with low ratings moved to the Passengers page (Task A6); drivers stay here for now.
+  const low = people.filter((p) => p.role === 'driver' && (p.rating_count ?? 0) >= 3 && Number(p.rating_avg) < 3.5);
   const unpaid = rides.filter((r) => r.status === 'completed' && !r.paid);
   const name = (id: string | null) => people.find((p) => p.id === id)?.full_name ?? '…';
   if (!low.length && !unpaid.length) return <Note tone="info">No low ratings and no unconfirmed payments right now.</Note>;
   return (
     <>
       {low.length > 0 && (
-        <Card title="Low ratings (below 3.5)">
+        <Card title="Drivers with low ratings (below 3.5)">
           {low.map((p) => (
             <Row key={p.id} label={`${p.full_name} (${p.role})`} value={<RatingBadge avg={p.rating_avg} count={p.rating_count} />} />
           ))}
-          <Text style={s.hint}>Call them to talk it through. You can suspend a driver on the Drivers page.</Text>
+          <Text style={s.hint}>Call them to talk it through. You can suspend a driver on the Drivers page. Passengers with low ratings are on the Passengers page.</Text>
         </Card>
       )}
       {unpaid.length > 0 && (

@@ -15,6 +15,8 @@ const ADMIN_ONLY = [
   'Nobody has taken this SOS on yet', // incident page
   'Search by booking code, rider or driver', // rides list
   'not sent to their phones', // ride page cancel
+  'Search by name or phone number', // passengers list
+  'Keep her active', // passenger block dialog
   'Cannot be approved yet', // driver page
   'Search by name, number plate or permit number', // drivers list
   'Payment not confirmed', // classic finance

@@ -37,7 +37,7 @@ export const NAV: NavItem[] = [
   { key: '', label: 'Overview', group: 'Operate', icon: 'overview', needs: ['overview.view'], built: true },
   { key: 'live', label: 'Live Operations', group: 'Operate', icon: 'live', needs: ['live.view'], built: false, task: 'A7' },
   { key: 'rides', label: 'Rides', group: 'Operate', icon: 'rides', needs: ['rides.view'], built: true, task: 'A5' },
-  { key: 'passengers', label: 'Passengers', group: 'People', icon: 'passengers', needs: ['people.view'], built: false, task: 'A6' },
+  { key: 'passengers', label: 'Passengers', group: 'People', icon: 'passengers', needs: ['people.view'], built: true, task: 'A6' },
   { key: 'drivers', label: 'Drivers', group: 'People', icon: 'drivers', needs: ['people.view'], built: true, task: 'A3' },
   { key: 'finance', label: 'Payments & Finance', group: 'Money', icon: 'finance', needs: ['finance.view'], built: false, task: 'A8' },
   { key: 'safety', label: 'Safety & Incidents', group: 'Safety', icon: 'safety', needs: ['safety.view'], built: true, task: 'A4' },
