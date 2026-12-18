@@ -4,6 +4,7 @@
   "main": "expo-router/entry",
   "dependencies": {
     "@expo/metro-runtime": "~58.0.18",
+    "@expo/vector-icons": "^15.1.1",
     "@react-native-async-storage/async-storage": "^2.2.0",
     "@supabase/supabase-js": "^2.120.0",
     "@types/leaflet": "1.9",
@@ -36,7 +37,8 @@
     "ios": "expo start --ios",
     "web": "expo start --web",
     "test": "node --experimental-strip-types --no-warnings --test tests/pricing.test.mjs",
-    "check:no-admin-in-app": "node scripts/check-no-admin-in-app.mjs"
+    "check:no-admin-in-app": "node scripts/check-no-admin-in-app.mjs",
+    "check:driver-contrast": "node scripts/check-driver-contrast.mjs"
   },
   "private": true
 }

@@ -37,6 +37,7 @@ export type Driver = {
   id_number?: string | null; // Namibian ID, 11 digits
   licence_expiry?: string | null; // driver's licence card
   approved_by?: string | null;
+  approved_at?: string | null;
 };
 
 export type Ride = {
