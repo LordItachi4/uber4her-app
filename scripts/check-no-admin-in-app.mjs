@@ -24,6 +24,8 @@ const ADMIN_ONLY = [
   'Driver statements', // finance page
   'Nothing on the map right now', // live operations
   'Show her ride', // live operations drawer
+  'Search admins by name or email', // admin users list
+  'Search reasons or IDs in the audit log', // audit log
 ];
 
 function bundleText(platform) {

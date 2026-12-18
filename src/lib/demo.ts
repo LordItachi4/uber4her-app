@@ -1026,6 +1026,132 @@ function demoHeartbeat() {
     if (x.id === IDS.hilma) x.location_at = ago(3);
   }
 }
+// ---------- Admin Users & Permissions (020_admin_users.sql), mirrored for the preview. Sample data only. ----------
+// Sample admins and sample audit rows. Nobody here is a real person, and none of these accounts can sign in.
+type DemoAdmin = { user_id: string; full_name: string; email: string; role: string; active: boolean; blocked: boolean; mfa_set_up: boolean;
+  last_sign_in_at: string | null; added_at: string; added_by: string | null; updated_at: string };
+const demoAdmins: DemoAdmin[] = [
+  { user_id: IDS.admin, full_name: 'Admin', email: 'admin@demo', role: 'owner', active: true, blocked: false, mfa_set_up: true,
+    last_sign_in_at: ago(2), added_at: ago(60 * 24 * 60), added_by: null, updated_at: ago(60 * 24 * 60) },
+  { user_id: 'u-adm-ops', full_name: 'Saima Nekongo', email: 'saima@demo', role: 'operations', active: true, blocked: false, mfa_set_up: true,
+    last_sign_in_at: ago(60 * 3), added_at: ago(60 * 24 * 30), added_by: IDS.admin, updated_at: ago(60 * 24 * 30) },
+  { user_id: 'u-adm-fin', full_name: 'Ndinelao Shipanga', email: 'ndinelao@demo', role: 'finance', active: true, blocked: false, mfa_set_up: false,
+    last_sign_in_at: null, added_at: ago(60 * 5), added_by: IDS.admin, updated_at: ago(60 * 5) },
+  { user_id: 'u-adm-sup', full_name: 'Rauha Amupolo', email: 'rauha@demo', role: 'support', active: false, blocked: false, mfa_set_up: true,
+    last_sign_in_at: ago(60 * 24 * 9), added_at: ago(60 * 24 * 45), added_by: IDS.admin, updated_at: ago(60 * 24 * 8) },
+];
+// Sample accounts that signed up but are not admins yet (for "Add admin"). Not in Passengers: they are not riders.
+const demoSignups: Record<string, string> = { 'tuyeni@demo': 'Tuyeni Kandjii' };
+type DemoAudit = { id: number; at: string; admin_id: string | null; admin_role: string | null; action: string; target_type: string;
+  target_id: string | null; reason: string | null; changes: Row | null };
+const demoAudit: DemoAudit[] = [
+  { id: 1, at: ago(60 * 24 * 45), admin_id: IDS.admin, admin_role: 'owner', action: 'admin.insert', target_type: 'admin_member', target_id: 'u-adm-sup',
+    reason: 'Helps riders on WhatsApp in the evenings', changes: { role: { from: null, to: 'support' }, active: { from: null, to: true } } },
+  { id: 2, at: ago(60 * 24 * 30), admin_id: IDS.admin, admin_role: 'owner', action: 'admin.insert', target_type: 'admin_member', target_id: 'u-adm-ops',
+    reason: 'Runs day-to-day operations from January', changes: { role: { from: null, to: 'operations' }, active: { from: null, to: true } } },
+  { id: 3, at: ago(60 * 24 * 12), admin_id: IDS.admin, admin_role: 'owner', action: 'profile.block', target_type: 'profile', target_id: IDS.eva,
+    reason: 'Two drivers reported she refused to pay the agreed fare', changes: { blocked: { from: false, to: true } } },
+  { id: 4, at: ago(60 * 24 * 10), admin_id: IDS.admin, admin_role: 'owner', action: 'profile.block', target_type: 'profile', target_id: IDS.eva,
+    reason: 'Spoke to her by phone, she paid both drivers', changes: { blocked: { from: true, to: false } } },
+  { id: 5, at: ago(60 * 24 * 8), admin_id: IDS.admin, admin_role: 'owner', action: 'admin.update', target_type: 'admin_member', target_id: 'u-adm-sup',
+    reason: 'On study leave until February', changes: { active: { from: true, to: false } } },
+  { id: 6, at: ago(60 * 24 * 2), admin_id: 'u-adm-ops', admin_role: 'operations', action: 'driver.status', target_type: 'driver', target_id: IDS.hilma,
+    reason: 'Checked her papers at the office', changes: { status: { from: 'pending', to: 'approved' } } },
+  { id: 7, at: ago(60 * 26), admin_id: IDS.admin, admin_role: 'owner', action: 'ride.reveal_trusted_contact', target_type: 'ride', target_id: 'r-past',
+    reason: 'Rider asked us to confirm her contact got the trip link', changes: { field: 'trusted_contact_phone' } },
+  { id: 8, at: ago(60 * 5), admin_id: IDS.admin, admin_role: 'owner', action: 'admin.insert', target_type: 'admin_member', target_id: 'u-adm-fin',
+    reason: 'Does the monthly commission statements', changes: { role: { from: null, to: 'finance' }, active: { from: null, to: true } } },
+];
+const demoAdminName = (id: string | null) => (id == null ? 'SQL editor' : demoAdmins.find((a) => a.user_id === id)?.full_name ?? profileOf(id)?.full_name ?? null);
+function demoLog(action: string, target_type: string, target_id: string | null, reason: string | null, changes: Row | null) {
+  demoAudit.push({ id: demoAudit.length + 1, at: new Date().toISOString(), admin_id: me, admin_role: 'owner', action, target_type, target_id, reason, changes });
+}
+function adminUsersDemo(name: string, args: Row) {
+  const reason = () => {
+    const why = String(args.p_reason ?? '').trim();
+    if (why.length < 10) return 'Write a reason of at least 10 characters';
+    if (why.length > 300) return 'Keep the reason under 300 characters';
+    return null;
+  };
+  const ROLES = ['owner', 'operations', 'safety', 'finance', 'support'];
+  if (name === 'admin_users_list') {
+    const tab = args.p_tab ?? 'active';
+    if (tab !== 'active' && tab !== 'off') return err('Unknown tab');
+    const q = String(args.p_search ?? '').trim().toLowerCase();
+    const isOn = (a: DemoAdmin) => a.active;
+    const rows = demoAdmins.filter((a) => (tab === 'active') === isOn(a))
+      .filter((a) => !q || a.full_name.toLowerCase().includes(q) || a.email.includes(q))
+      .sort((a, b) => Number(b.role === 'owner') - Number(a.role === 'owner') || a.full_name.localeCompare(b.full_name));
+    const page = Math.max(1, Number(args.p_page) || 1);
+    return { data: { rows: rows.slice((page - 1) * 25, page * 25).map((a) => ({ ...a, added_by: undefined,
+      added_by_name: a.added_by ? firstName(demoAdminName(a.added_by)) : null, is_me: a.user_id === me })),
+      total: rows.length, page, per_page: 25, counts: { active: demoAdmins.filter(isOn).length, off: demoAdmins.filter((a) => !isOn(a)).length } }, error: null };
+  }
+  if (name === 'admin_add_user') {
+    if (!ROLES.includes(args.p_role)) return err('Unknown role');
+    const bad = reason();
+    if (bad) return err(bad);
+    const email = String(args.p_email ?? '').trim().toLowerCase();
+    const id = emails[email];
+    if (!id && !demoSignups[email]) return err('No account uses this email. Ask the person to sign up in the app first.');
+    if (demoAdmins.some((a) => a.email === email || a.user_id === id)) return err('This account is already an admin. Find it in the list (it may be switched off).');
+    const p = id ? profileOf(id) : null;
+    if (p?.role === 'driver' || db.drivers.some((x) => x.id === id)) return err('This is a driver account. Use a separate account for admin work.');
+    if (id && db.rides.some((r) => r.rider_id === id || r.driver_id === id)) return err('This account has rides. Use a separate account for admin work.');
+    if (p?.blocked) return err('This account is blocked.');
+    const uidNew = id ?? `u-signup-${email.split('@')[0]}`;
+    if (p) p.role = 'admin';
+    const now = new Date().toISOString();
+    demoAdmins.push({ user_id: uidNew, full_name: p?.full_name || demoSignups[email], email, role: args.p_role, active: true, blocked: false,
+      mfa_set_up: false, last_sign_in_at: null, added_at: now, added_by: me, updated_at: now });
+    demoLog('admin.insert', 'admin_member', uidNew, String(args.p_reason).trim(), { role: { from: null, to: args.p_role }, active: { from: null, to: true } });
+    return { data: { user_id: uidNew, role: args.p_role }, error: null };
+  }
+  if (name === 'admin_set_user_role' || name === 'admin_set_user_active') {
+    const bad = reason();
+    if (bad) return err(bad);
+    if (args.p_user === me) return err('You cannot change your own access. Ask another Owner.');
+    const a = demoAdmins.find((x) => x.user_id === args.p_user);
+    if (!a) return err('Admin not found');
+    const otherOwner = demoAdmins.some((x) => x.user_id !== a.user_id && x.role === 'owner' && x.active && !x.blocked);
+    if (name === 'admin_set_user_role') {
+      if (!ROLES.includes(args.p_role)) return err('Unknown role');
+      if (a.role === args.p_role) return err('This admin already has that role');
+      if (a.role === 'owner' && !otherOwner) return err('This is the last active Owner. Make someone else an Owner first.');
+      demoLog('admin.update', 'admin_member', a.user_id, String(args.p_reason).trim(), { role: { from: a.role, to: args.p_role } });
+      a.role = args.p_role;
+    } else {
+      const on = !!args.p_active;
+      if (on && a.active) return err('This admin is already on');
+      if (!on && !a.active) return err('This admin is already switched off');
+      if (!on && a.role === 'owner' && !otherOwner) return err('This is the last active Owner. Make someone else an Owner first.');
+      demoLog('admin.update', 'admin_member', a.user_id, String(args.p_reason).trim(), { active: { from: a.active, to: on } });
+      a.active = on;
+    }
+    a.updated_at = new Date().toISOString();
+    return { data: { user_id: a.user_id }, error: null };
+  }
+  // admin_audit_list / admin_audit_export
+  const t = (x: string | null | undefined) => (x ? new Date(x).getTime() : NaN);
+  if (args.p_from && args.p_to && t(args.p_to) <= t(args.p_from)) return err('Choose a valid period');
+  const q = String(args.p_search ?? '').trim().toLowerCase();
+  const rows = demoAudit.filter((l) => (!args.p_admin || l.admin_id === args.p_admin) && (!args.p_target || l.target_type === args.p_target)
+      && (!args.p_action || l.action.startsWith(args.p_action)) && (!args.p_from || t(l.at) >= t(args.p_from)) && (!args.p_to || t(l.at) < t(args.p_to))
+      && (!q || (l.reason ?? '').toLowerCase().includes(q) || (l.target_id ?? '').toLowerCase().includes(q) || l.action.includes(q)))
+    .sort((a, b) => t(b.at) - t(a.at) || b.id - a.id)
+    .map((l) => ({ ...l, admin_name: demoAdminName(l.admin_id),
+      target_name: ['admin_member', 'profile', 'driver'].includes(l.target_type) && l.target_id ? demoAdminName(l.target_id) : null }));
+  if (name === 'admin_audit_export') {
+    const out = rows.slice(0, 5000).map((l) => ({ ...l, admin_id: undefined, target_name: undefined }));
+    demoLog('audit.export', 'admin_audit_log', null, null, { rows: out.length });
+    return { data: out, error: null };
+  }
+  const page = Math.max(1, Number(args.p_page) || 1);
+  return { data: { rows: rows.slice((page - 1) * 50, page * 50), total: rows.length, page, per_page: 50,
+    admins: demoAdmins.map((a) => ({ id: a.user_id, name: a.full_name })).sort((a, b) => a.name.localeCompare(b.name)),
+    targets: [...new Set(demoAudit.map((l) => l.target_type))].sort() }, error: null };
+}
+
 function adminRpc(name: string, args: Row) {
   if (profileOf(me)?.role !== 'admin') return { data: null, error: { message: 'Admins only', code: '42501' } };
   demoHeartbeat();
@@ -1073,6 +1199,8 @@ function adminRpc(name: string, args: Row) {
   if (['admin_passengers_list', 'admin_passenger_detail', 'admin_set_blocked', 'admin_reveal_passenger_phone'].includes(name)) return adminPassengers(name, args);
   if (['admin_finance_summary', 'admin_finance_trips', 'admin_driver_statements', 'admin_finance_export'].includes(name)) return adminFinance(name, args);
   if (['admin_settings', 'admin_update_pricing', 'admin_pricing_history', 'admin_restore_pricing'].includes(name)) return adminSettings(name, args);
+  if (['admin_users_list', 'admin_add_user', 'admin_set_user_role', 'admin_set_user_active', 'admin_audit_list', 'admin_audit_export'].includes(name))
+    return adminUsersDemo(name, args);
   if (name === 'admin_recent_activity') {
     const n = Math.min(Math.max(Number(args.p_limit) || 20, 1), 100);
     const trip = (r: Ride) => [r.pickup_area ?? 'pickup', r.dropoff_area ?? 'drop-off'].join(' to ');
