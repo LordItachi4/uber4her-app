@@ -16,3 +16,7 @@ grant all on all sequences in schema net to authenticated;
 -- as someone who signed in with a password only; when unset, it behaves like a session with MFA done (aal2).
 create function auth.jwt() returns jsonb language sql stable as $$
   select coalesce(nullif(current_setting('request.jwt.claims', true), ''), '{"aal":"aal2"}')::jsonb $$;
+-- 020: the Admin Users page reads last sign-in and authenticator status from Supabase Auth's own tables.
+alter table auth.users add column last_sign_in_at timestamptz;
+create table auth.mfa_factors (id uuid primary key default gen_random_uuid(), user_id uuid not null, factor_type text not null default 'totp',
+  status text not null default 'verified', created_at timestamptz not null default now());

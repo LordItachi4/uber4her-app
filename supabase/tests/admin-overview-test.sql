@@ -121,7 +121,8 @@ select pg_temp.check((select jsonb_array_length(admin_live_map() -> 'drivers')) 
 select pg_temp.check((select (admin_live_map() -> 'drivers' -> 0 ->> 'on_trip')::boolean), 'live map: driver is on a trip');
 select pg_temp.check((select jsonb_array_length(admin_live_map() -> 'pickups')) = 2, 'live map: requested and accepted pickups');
 select pg_temp.check((select admin_live_map()::text not like '%Clara Driver%' and admin_live_map()::text like '%Clara%'), 'live map: first names only');
-select pg_temp.check((select count(*) from admin_audit_log where action = 'live_map.view') = 1, 'live map read is logged once, not on every refresh');
+-- Since 020, the audit log is read through admin_audit_list.
+select pg_temp.check((select (admin_audit_list(p_action => 'live_map.view') ->> 'total')::int = 1), 'live map read is logged once, not on every refresh');
 
 -- Empty period: zeros, never errors or nulls.
 create temp table e as select admin_overview('2020-01-01 00:00+02', '2020-01-08 00:00+02') as j;

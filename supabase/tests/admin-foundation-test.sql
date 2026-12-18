@@ -87,35 +87,39 @@ select pg_temp.check((admin_whoami() ->> 'mfa_done')::boolean and admin_whoami()
 select pg_temp.check((select count(*) from drivers) = 0 and (select count(*) from profiles) = 1,
   'owner with MFA reads no raw driver rows and only her own profile (017)');
 select pg_temp.check((select (j->>'total')::int = 1 from admin_drivers_list('pending') j), 'owner sees the driver through admin_drivers_list');
-select pg_temp.check((select count(*) from admin_members) = 3, 'owner reads all admin members');
+-- Since 020, the owner reads other admins only through admin_users_list, not the table.
+select pg_temp.check((select count(*) from admin_members) = 1, 'owner reads only her own membership row (020)');
+select pg_temp.check((select (admin_users_list() -> 'counts' ->> 'active')::int = 3), 'owner sees all 3 admins through admin_users_list');
 select admin_set_driver_status('00000000-0000-0000-0000-00000000000c', 'approved', 'Met in person at the office');
 select pg_temp.check((select j->>'status' = 'approved' from admin_driver_detail('00000000-0000-0000-0000-00000000000c') j), 'owner approves a driver');
+select pg_temp.check((select count(*) from admin_audit_log) = 0, 'owner reads no raw audit rows (020)');
+reset role;
 select pg_temp.check(exists (select 1 from admin_audit_log where action = 'driver.status'
   and admin_id = '00000000-0000-0000-0000-00000000000a' and admin_role = 'owner'
   and changes -> 'status' = '{"from": "pending", "to": "approved"}'::jsonb), 'driver approval is logged with who and what');
+set role authenticated;
 -- Since 014, incidents are closed through admin_incident_update (direct admin updates are refused).
 select admin_incident_update((select id from incidents limit 1), 'close', 'Spoke to the rider, all fine', null, 'safe');
-select pg_temp.check(exists (select 1 from admin_audit_log where action = 'incident.update'
-  and changes -> 'resolved' ->> 'to' = 'true'), 'resolving an incident is logged');
+select pg_temp.check(exists (select 1 from jsonb_array_elements(admin_audit_list(p_action => 'incident.update') -> 'rows') r where r
+  -> 'changes' -> 'resolved' ->> 'to' = 'true'), 'resolving an incident is logged');
 -- A reason set by an admin function is stored with the change.
 -- Since 016, admins block and unblock riders only through admin_set_blocked (direct profile edits are refused).
 select admin_set_blocked('00000000-0000-0000-0000-00000000000b', true, 'Rider asked to pause');
-select pg_temp.check(exists (select 1 from admin_audit_log where action = 'profile.block'
-  and reason = 'Rider asked to pause'), 'the reason is stored with the change');
+select pg_temp.check(exists (select 1 from jsonb_array_elements(admin_audit_list(p_action => 'profile.block') -> 'rows') r
+  where r ->> 'reason' = 'Rider asked to pause'), 'the reason is stored with the change');
 reset role;
 update profiles set blocked = false where id = '00000000-0000-0000-0000-00000000000b'; -- as the owner in the SQL editor
-set role authenticated;
 select pg_temp.check((select reason from admin_audit_log where action = 'profile.block' order by id desc limit 1) is null,
   'a reason does not leak into the next transaction');
 select pg_temp.check((select count(*) from admin_audit_log where action = 'profile.block') = 2, 'blocking and unblocking are logged');
 -- Sensitive values never enter the log.
 reset role;
 update profiles set phone = '+264819999999' where id = '00000000-0000-0000-0000-00000000000b'; -- SQL editor
-set role authenticated;
 select pg_temp.check((select changes ->> 'phone' from admin_audit_log where action = 'profile.update' order by id desc limit 1) = 'changed',
   'a phone change is logged as "changed", not the number');
 select pg_temp.check(not exists (select 1 from admin_audit_log where changes::text like '%9999999%' or changes::text like '%90010100123%'),
   'no phone or ID number in the log');
+set role authenticated;
 
 -- The log is append-only, even for the owner.
 select pg_temp.check(pg_temp.fails($$insert into admin_audit_log (action, target_type) values ('fake', 'x')$$), 'owner cannot insert into the log');

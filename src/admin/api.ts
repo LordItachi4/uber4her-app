@@ -681,3 +681,87 @@ export async function restorePricing(version: number, reason: string, expectedVe
   if (error) throw error;
   return data as { version: number };
 }
+
+// ---------- Admin Users & Permissions (Task A10, supabase/migrations/020_admin_users.sql) ----------
+// Owners only (admins.manage; the audit log needs audit.view), with MFA. Every change needs a reason (10-300 characters)
+// that goes into the audit log. The database refuses changes to your own access and keeps at least one active Owner.
+
+export type AdminUserTab = 'active' | 'off';
+export type AdminUser = {
+  user_id: string;
+  full_name: string | null;
+  email: string | null;
+  role: AdminRole;
+  active: boolean;
+  blocked: boolean;
+  mfa_set_up: boolean; // a verified authenticator app (Supabase Auth)
+  last_sign_in_at: string | null;
+  added_at: string;
+  added_by_name: string | null; // null when added in the SQL editor
+  updated_at: string;
+  is_me: boolean;
+};
+export type AdminUserList = { rows: AdminUser[]; total: number; page: number; per_page: number; counts: Record<AdminUserTab, number> };
+
+export async function adminUsers(tab: AdminUserTab, search: string, page: number): Promise<AdminUserList> {
+  const { data, error } = await supabase.rpc('admin_users_list', { p_tab: tab, p_search: search || null, p_page: page });
+  if (error) throw error;
+  return data as AdminUserList;
+}
+
+/** Makes an account that already signed up in the app an admin. */
+export async function addAdmin(email: string, role: AdminRole, reason: string): Promise<{ user_id: string; role: AdminRole }> {
+  const { data, error } = await supabase.rpc('admin_add_user', { p_email: email, p_role: role, p_reason: reason });
+  if (error) throw error;
+  return data as { user_id: string; role: AdminRole };
+}
+
+export async function setAdminRole(userId: string, role: AdminRole, reason: string): Promise<void> {
+  const { error } = await supabase.rpc('admin_set_user_role', { p_user: userId, p_role: role, p_reason: reason });
+  if (error) throw error;
+}
+
+export async function setAdminActive(userId: string, active: boolean, reason: string): Promise<void> {
+  const { error } = await supabase.rpc('admin_set_user_active', { p_user: userId, p_active: active, p_reason: reason });
+  if (error) throw error;
+}
+
+export type AuditFilters = { admin: string | null; target: string | null; action: string | null; from: Date | null; to: Date | null; search: string };
+export type AuditRow = {
+  id: number;
+  at: string;
+  admin_id: string | null;
+  admin_name: string | null; // 'SQL editor' when the change was made in the database directly
+  admin_role: AdminRole | null;
+  action: string;
+  target_type: string;
+  target_id: string | null;
+  target_name?: string | null; // the person's name, for rows about an admin, an account or a driver (not in the download)
+  reason: string | null;
+  changes: Record<string, unknown> | null;
+};
+export type AuditList = {
+  rows: AuditRow[];
+  total: number;
+  page: number;
+  per_page: number;
+  admins: { id: string; name: string | null }[];
+  targets: string[];
+};
+const auditArgs = (f: AuditFilters) => ({
+  p_admin: f.admin, p_target: f.target, p_action: f.action, p_from: f.from?.toISOString() ?? null, p_to: f.to?.toISOString() ?? null,
+  p_search: f.search || null,
+});
+
+export async function auditList(f: AuditFilters, page: number): Promise<AuditList> {
+  const { data, error } = await supabase.rpc('admin_audit_list', { ...auditArgs(f), p_page: page });
+  if (error) throw error;
+  return data as AuditList;
+}
+
+/** Up to 5000 rows, newest first. The download itself is written to the audit log. */
+export async function auditExport(f: AuditFilters): Promise<Omit<AuditRow, 'admin_id'>[]> {
+  const { data, error } = await supabase.rpc('admin_audit_export', auditArgs(f));
+  if (error) throw error;
+  return data as Omit<AuditRow, 'admin_id'>[];
+}
