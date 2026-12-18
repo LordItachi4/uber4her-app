@@ -889,6 +889,73 @@ function adminPassengers(name: string, args: Row) {
   return { data: p.phone ?? null, error: null };
 }
 
+// ---------- Payments & Finance (018_admin_finance.sql), mirrored for the preview. Sample data only. ----------
+function adminFinance(name: string, args: Row) {
+  const t = (x: string | null | undefined) => (x ? new Date(x).getTime() : NaN);
+  const from = args.p_from ? t(args.p_from) : null;
+  const to = args.p_to ? t(args.p_to) : null;
+  if (name === 'admin_finance_export' && (from == null || to == null)) return err('Choose a period to download');
+  if (from != null && to != null && (!(to > from) || to - from > 400 * 86400e3)) return err('Choose a valid period');
+  const earn = (r: Ride) => r.driver_earnings ?? r.fare ?? 0;
+  const round = (n: number) => Math.round(n * 100) / 100;
+  const done = db.rides.filter((r) => r.status === 'completed' && r.fare != null).filter((r) => {
+    const at = t(doneAt(r));
+    return (from == null || at >= from) && (to == null || at < to);
+  }).sort((a, b) => t(doneAt(b)) - t(doneAt(a)));
+  const nameOf = (id?: string | null) => (id ? profileOf(id)?.full_name ?? null : null);
+  const q = String(args.p_search ?? '').trim().toLowerCase();
+  const page = Math.max(1, Number(args.p_page) || 1);
+  if (name === 'admin_finance_summary') {
+    const by: Row = {};
+    for (const r of done) {
+      const m = (by[r.payment_method] ??= { trips: 0, trip_value: 0 });
+      m.trips += 1;
+      m.trip_value = round(m.trip_value + (r.fare ?? 0));
+    }
+    return { data: {
+      trips: done.length, trip_value: round(done.reduce((n, r) => n + (r.fare ?? 0), 0)), commission_owed: round(done.reduce((n, r) => n + commission(r), 0)),
+      driver_earnings: round(done.reduce((n, r) => n + earn(r), 0)), paid_trips: done.filter((r) => r.paid).length,
+      unpaid_trips: done.filter((r) => !r.paid).length, unpaid_value: round(done.filter((r) => !r.paid).reduce((n, r) => n + (r.fare ?? 0), 0)),
+      by_method: by, as_of: new Date().toISOString(),
+    }, error: null };
+  }
+  const match = (r: Ride) => !q || r.code.toLowerCase().includes(q) || [nameOf(r.rider_id), nameOf(r.driver_id)].some((x) => x?.toLowerCase().includes(q));
+  if (name === 'admin_finance_trips') {
+    if (!['unpaid', 'paid', 'all'].includes(args.p_tab)) return err('Unknown tab');
+    const base = done.filter((r) => (!args.p_payment || r.payment_method === args.p_payment) && match(r));
+    const rows = base.filter((r) => args.p_tab === 'all' || (args.p_tab === 'paid') === !!r.paid);
+    return { data: {
+      rows: rows.slice((page - 1) * 25, page * 25).map((r) => ({ id: r.id, code: r.code, completed_at: doneAt(r), rider_name: firstName(nameOf(r.rider_id)),
+        driver_id: r.driver_id, driver_name: firstName(nameOf(r.driver_id)), payment_method: r.payment_method, fare: r.fare,
+        commission_pct: r.commission_pct ?? null, commission: round(commission(r)), driver_earnings: earn(r), paid: !!r.paid, paid_at: (r as Row).paid_at ?? null })),
+      total: rows.length, page, per_page: 25,
+      counts: { unpaid: base.filter((r) => !r.paid).length, paid: base.filter((r) => r.paid).length, all: base.length },
+    }, error: null };
+  }
+  if (name === 'admin_driver_statements') {
+    const per = new Map<string, Row>();
+    for (const r of done) {
+      if (!r.driver_id) continue;
+      const full = nameOf(r.driver_id) ?? 'Driver';
+      if (q && !full.toLowerCase().includes(q)) continue;
+      const x = per.get(r.driver_id) ?? { driver_id: r.driver_id, driver_name: full, trips: 0, trip_value: 0, commission_owed: 0, driver_earnings: 0, unpaid_trips: 0, last_trip: doneAt(r) };
+      x.trips += 1;
+      x.trip_value = round(x.trip_value + (r.fare ?? 0));
+      x.commission_owed = round(x.commission_owed + commission(r));
+      x.driver_earnings = round(x.driver_earnings + earn(r));
+      if (!r.paid) x.unpaid_trips += 1;
+      if (t(doneAt(r)) > t(x.last_trip)) x.last_trip = doneAt(r);
+      per.set(r.driver_id, x);
+    }
+    const rows = [...per.values()].sort((a, b) => b.commission_owed - a.commission_owed);
+    return { data: { rows: rows.slice((page - 1) * 25, page * 25), total: rows.length, page, per_page: 25 }, error: null };
+  }
+  // admin_finance_export: oldest first, like the database
+  return { data: done.slice(0, 5000).reverse().map((r) => ({ code: r.code, completed_at: doneAt(r), rider: firstName(nameOf(r.rider_id)),
+    driver: firstName(nameOf(r.driver_id)), payment_method: r.payment_method, fare: r.fare, commission_pct: r.commission_pct ?? null,
+    commission: round(commission(r)), driver_earnings: earn(r), paid: !!r.paid, paid_at: (r as Row).paid_at ?? null })), error: null };
+}
+
 const OWNER_PERMISSIONS = [
   'overview.view', 'live.view', 'rides.view', 'rides.cancel', 'people.view', 'drivers.review', 'drivers.suspend', 'users.block',
   'reveal.driver_docs', 'reveal.contact', 'safety.view', 'safety.manage', 'finance.view', 'finance.mark_paid', 'analytics.view',
@@ -953,6 +1020,7 @@ function adminRpc(name: string, args: Row) {
   if (name.startsWith('admin_incident') || name === 'admin_reveal_incident_contact') return adminSafety(name, args);
   if (['admin_rides_list', 'admin_ride_detail', 'admin_cancel_ride', 'admin_reveal_ride_contact'].includes(name)) return adminRides(name, args);
   if (['admin_passengers_list', 'admin_passenger_detail', 'admin_set_blocked', 'admin_reveal_passenger_phone'].includes(name)) return adminPassengers(name, args);
+  if (['admin_finance_summary', 'admin_finance_trips', 'admin_driver_statements', 'admin_finance_export'].includes(name)) return adminFinance(name, args);
   if (name === 'admin_recent_activity') {
     const n = Math.min(Math.max(Number(args.p_limit) || 20, 1), 100);
     const trip = (r: Ride) => [r.pickup_area ?? 'pickup', r.dropoff_area ?? 'drop-off'].join(' to ');
@@ -1173,8 +1241,10 @@ function rpc(name: string, args: Row) {
   }
   if (name === 'confirm_payment' || name === 'admin_mark_paid') {
     if (name === 'confirm_payment' && r.driver_id !== me) return err('Trip not found, not finished, or already marked paid');
-    // 017: finance.mark_paid (the demo admin is an owner), and only the id comes back.
+    // 018: finance.mark_paid (the demo admin is an owner), a note of 10 to 300 characters, and only the id comes back.
     if (name === 'admin_mark_paid' && profileOf(me)?.role !== 'admin') return err('Your role cannot do this');
+    const note = String(args.note ?? '').trim();
+    if (name === 'admin_mark_paid' && (note.length < 10 || note.length > 300)) return err('Write a note of 10 to 300 characters');
     if (r.status !== 'completed' || r.paid) return err('Trip not found, not finished, or already marked paid');
     const res = rideUpdate(r, { paid: true, paid_at: new Date().toISOString() });
     return name === 'admin_mark_paid' ? { data: { id: r.id, paid: true }, error: null } : res;
