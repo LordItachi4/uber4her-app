@@ -203,8 +203,8 @@ export default function IncidentDetail() {
           <ul className="adm-history">
             {d.timeline.map((n, i) => (
               <li key={i} data-kind={n.kind}>
-                <b>{n.kind === 'note' ? 'Note' : n.body.split(':')[0]}</b>
-                {n.kind === 'note' ? <> · {n.body}</> : n.body.includes(':') ? <> · {n.body.slice(n.body.indexOf(':') + 1).trim()}</> : null}
+                <b>{n.kind === 'note' ? 'Note' : n.kind === 'reporter' ? 'Message from the reporter' : n.body.split(':')[0]}</b>
+                {n.kind === 'note' || n.kind === 'reporter' ? <> · {n.body}</> : n.body.includes(':') ? <> · {n.body.slice(n.body.indexOf(':') + 1).trim()}</> : null}
                 <small>{n.by} · {dateTime(n.at)}</small>
               </li>
             ))}

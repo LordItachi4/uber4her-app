@@ -247,7 +247,7 @@ export type IncidentDetail = {
     trusted_contact_name: string | null;
     trusted_contact_phone_masked: string | null;
   };
-  timeline: { at: string; kind: 'note' | 'status' | 'assign'; body: string; by: string }[];
+  timeline: { at: string; kind: 'note' | 'status' | 'assign' | 'reporter'; body: string; by: string }[];
   handlers: { id: string; name: string }[]; // who it can be assigned to (empty for roles that cannot act)
 };
 

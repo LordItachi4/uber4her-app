@@ -1,5 +1,5 @@
 // Account: profile, vehicle, documents with expiry and status, and sign out. All from her own rows.
-// Emergency contacts arrive in D2; payment details, notification and security settings in D9.
+// Safety (D2) links to the Safety and Emergency contacts screens; payment details, notification and security settings in D9.
 import { router } from 'expo-router';
 import { Text, View } from 'react-native';
 import { DriverPhoto } from '../../../components/DriverPhoto';
@@ -56,7 +56,12 @@ export default function Account() {
         <BigButton title="Update my documents" kind="secondary" size="normal" icon="file-document-outline" onPress={() => router.push('/driver/apply')} />
       </Section>
 
-      <ComingLater step="D2" title="Emergency contacts and safety" body="People to alert in an emergency, trip sharing and incident reports." />
+      <Section title="Safety">
+        <Hint>SOS, sharing your trip, people to alert in an emergency, and reports.</Hint>
+        <BigButton title="Safety and SOS" kind="secondary" size="normal" icon="shield-alert" onPress={() => router.push('/driver/safety')} />
+        <BigButton title="Emergency contacts" kind="secondary" size="normal" icon="account-multiple-outline" onPress={() => router.push('/driver/contacts')} />
+        <BigButton title="Report a problem" kind="secondary" size="normal" icon="flag-outline" onPress={() => router.push('/driver/report')} />
+      </Section>
       <ComingLater step="D9" title="Payment details, notifications and security" body="Where payouts go once they exist, which alerts you get, and your password and sign-in settings." />
 
       <BigButton title="Sign out" kind="secondary" size="normal" onPress={signOut} style={{ marginTop: space.l }} />
