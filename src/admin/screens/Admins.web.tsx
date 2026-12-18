@@ -309,6 +309,7 @@ const ACTIONS: { key: string; label: string }[] = [
   { key: 'pricing_config.', label: 'Prices and commission' },
   { key: 'admin.', label: 'Admins' },
   { key: 'audit.', label: 'Audit log downloads' },
+  { key: 'notify.', label: 'Messages sent' },
 ];
 const ACTION_LABEL: Record<string, string> = {
   'driver.status': 'Driver status changed',
@@ -337,10 +338,11 @@ const ACTION_LABEL: Record<string, string> = {
   'admin.insert': 'Admin added',
   'admin.update': 'Admin role or access changed',
   'audit.export': 'Audit log downloaded (CSV)',
+  'notify.send': 'Message sent to a group',
 };
 const TARGET_LABEL: Record<string, string> = {
   driver: 'Driver', profile: 'Account', ride: 'Ride', rides: 'Rides', incident: 'Incident', pricing_config: 'Prices',
-  admin_member: 'Admin', admin_audit_log: 'Audit log', map: 'Live map',
+  admin_member: 'Admin', admin_audit_log: 'Audit log', map: 'Live map', broadcast: 'Message',
 };
 const actionLabel = (a: string) => ACTION_LABEL[a] ?? a;
 function targetPath(r: AuditRow): string | null {

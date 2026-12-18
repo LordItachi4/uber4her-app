@@ -9,6 +9,7 @@ import { driverEarnings, type PricingConfig } from '../../pricing/engine';
 import { canDriverAccept, driverFloor, validateCounter } from '../../pricing/negotiation';
 import { usePricingConfig } from '../../pricing/useQuote';
 import { DriverPhoto } from '../../components/DriverPhoto';
+import { MessagesCard } from '../../components/MessagesCard';
 import { takeSelfie, uploadSelfie } from '../../lib/selfie';
 import { ageOn, CLEARANCE_MAX_MONTHS, clearanceTooOld, idBirthDate, MIN_DRIVER_AGE } from '../../lib/driverChecks';
 import { openLink, showDialog } from '../../lib/dialog';
@@ -81,6 +82,7 @@ export default function DriverHome() {
             : 'You cannot take rides right now. Please contact support.'}
         </Text>
         {driver.admin_note ? <Note>{driver.admin_note}</Note> : null}
+        <MessagesCard />
         <Button title="Update my documents" kind="secondary" onPress={() => setEditing(true)} />
         <Button title="Sign out" kind="secondary" onPress={signOut} style={{ marginTop: 20 }} />
       </Screen>
@@ -314,6 +316,7 @@ function OnDuty({ driver, me, onEditDocs, signOut }: { driver: Driver; me: Profi
 
   return (
     <Screen>
+      <MessagesCard />
       <Card>
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
           <View style={{ flexDirection: 'row', gap: 10, alignItems: 'center', flexShrink: 1 }}>

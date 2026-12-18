@@ -55,6 +55,7 @@ export function listenForPushTaps() {
     const data = res.notification.request.content.data as { screen?: string; ride?: string };
     if (data.screen === 'ride' && data.ride) router.push(`/rider/ride/${data.ride}`);
     else if (data.screen === 'driver') router.push('/driver');
+    else if (data.screen === 'messages') router.push('/'); // the Messages card is on the rider and driver home
     else if (data.screen === 'admin') router.push('/admin');
   });
   return () => sub.remove();

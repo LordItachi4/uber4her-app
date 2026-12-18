@@ -765,3 +765,46 @@ export async function auditExport(f: AuditFilters): Promise<Omit<AuditRow, 'admi
   if (error) throw error;
   return data as Omit<AuditRow, 'admin_id'>[];
 }
+
+// ---------- Notifications (Task A11, supabase/migrations/021_admin_notifications.sql) ----------
+// Needs notifications.send (Owner, Operations). Groups are fixed and built by the database. Each message is saved for
+// everyone in the group (the Messages card in the app) and sent as a phone notification to those with notifications on.
+
+export type NotifyGroup = 'riders' | 'drivers' | 'drivers_approved' | 'drivers_pending' | 'drivers_expiring';
+export type NotifyPreview = { group: NotifyGroup; people: number; phones: number; sent_last_hour: number };
+export type Broadcast = {
+  id: string;
+  created_at: string;
+  sent_by_name: string | null;
+  sent_by_role: AdminRole | null;
+  audience: NotifyGroup;
+  title: string;
+  body: string;
+  reason: string;
+  people: number;
+  phones: number;
+  read: number;
+};
+export type BroadcastHistory = { rows: Broadcast[]; total: number; page: number; per_page: number };
+
+export async function notifyPreview(group: NotifyGroup): Promise<NotifyPreview> {
+  const { data, error } = await supabase.rpc('admin_notify_preview', { p_group: group });
+  if (error) throw error;
+  return data as NotifyPreview;
+}
+
+/** expectedPeople: the count the admin saw; the database refuses the send if the group changed since. */
+export async function notifySend(group: NotifyGroup, title: string, body: string, reason: string, expectedPeople: number)
+  : Promise<{ id: string; people: number; phones: number }> {
+  const { data, error } = await supabase.rpc('admin_notify_send', {
+    p_group: group, p_title: title, p_body: body, p_reason: reason, p_expected_people: expectedPeople,
+  });
+  if (error) throw error;
+  return data as { id: string; people: number; phones: number };
+}
+
+export async function notifyHistory(page: number): Promise<BroadcastHistory> {
+  const { data, error } = await supabase.rpc('admin_notify_history', { p_page: page });
+  if (error) throw error;
+  return data as BroadcastHistory;
+}

@@ -331,6 +331,11 @@ a.adm-kpi:hover { border-color:${t.primary}; }
 .adm-setgrid { display:grid; grid-template-columns:repeat(auto-fill, minmax(230px, 1fr)); gap:0 20px; }
 .adm-setgrid .adm-input { width:100%; box-sizing:border-box; }
 .adm-setgrid .adm-input:disabled, .adm-input:disabled { background:${t.bg}; color:${t.muted}; cursor:not-allowed; }
+.adm-reach { display:flex; flex-direction:column; gap:2px; padding:12px; margin-bottom:16px; background:${t.bg}; border-radius:8px; }
+.adm-phone { background:linear-gradient(160deg, #2b3035, #1f6b3a); border-radius:20px; padding:28px 14px 48px; }
+.adm-phone-note { display:flex; flex-direction:column; gap:2px; background:rgba(255,255,255,0.94); border-radius:14px; padding:10px 12px;
+  font-size:14px; color:${t.ink}; overflow-wrap:anywhere; white-space:pre-wrap; }
+.adm-phone-app { font-size:11px; letter-spacing:0.4px; color:${t.muted}; }
 .adm-savebar { position:sticky; bottom:0; z-index:5; display:flex; gap:12px; align-items:center; flex-wrap:wrap; padding:12px 16px;
   margin:16px 0 0; background:#fff; border:1px solid ${t.line}; border-radius:8px; box-shadow:0 -4px 16px rgba(0,0,0,.06); }
 .adm-savebar > span { flex:1 1 auto; font-size:14px; }

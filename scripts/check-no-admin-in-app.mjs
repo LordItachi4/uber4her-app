@@ -26,6 +26,7 @@ const ADMIN_ONLY = [
   'Show her ride', // live operations drawer
   'Search admins by name or email', // admin users list
   'Search reasons or IDs in the audit log', // audit log
+  'What they will see', // notifications compose
 ];
 
 function bundleText(platform) {

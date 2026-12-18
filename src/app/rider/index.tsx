@@ -9,6 +9,7 @@ import { money } from '../../lib/fares';
 import { validatePassengerOffer } from '../../pricing/negotiation';
 import { useQuote } from '../../pricing/useQuote';
 import { FareBreakdown } from '../../components/FareBreakdown';
+import { MessagesCard } from '../../components/MessagesCard';
 import { nearestArea, streetOf, type Place } from '../../lib/places';
 import { errorText, supabase } from '../../lib/supabase';
 import {
@@ -120,6 +121,7 @@ export default function RiderHome() {
   return (
     <Screen>
       <Text style={s.h1}>Hi {profile?.full_name.split(' ')[0]}</Text>
+      <MessagesCard />
 
       {active.map((r) => (
         <Pressable key={r.id} onPress={() => router.push(`/rider/ride/${r.id}`)}>
