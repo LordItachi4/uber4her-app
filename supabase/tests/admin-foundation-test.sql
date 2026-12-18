@@ -81,7 +81,7 @@ set request.uid = '00000000-0000-0000-0000-00000000000a';
 set request.jwt.claims = '{"aal":"aal2"}';
 select pg_temp.check(is_admin(), 'owner with MFA is an admin');
 select pg_temp.check(admin_role() = 'owner', 'owner role');
-select pg_temp.check(admin_can('audit.view') and admin_can('admins.manage') and admin_can('classic.use'), 'owner permissions');
+select pg_temp.check(admin_can('audit.view') and admin_can('admins.manage') and admin_can('settings.pricing') and not admin_can('classic.use'), 'owner permissions');
 select pg_temp.check((admin_whoami() ->> 'mfa_done')::boolean and admin_whoami() ->> 'role' = 'owner', 'whoami after MFA');
 -- Since 017, admins read drivers, rides and profiles only through the admin_* functions, not the tables.
 select pg_temp.check((select count(*) from drivers) = 0 and (select count(*) from profiles) = 1,

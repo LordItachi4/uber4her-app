@@ -8,7 +8,7 @@ export default function Section() {
   const { section } = useLocalSearchParams<{ section: string }>();
   const { can } = useAdmin();
   const item = navFor(section ?? '');
-  if (!item || item.key === '' || item.key === 'classic') {
+  if (!item || item.key === '') {
     return <div className="adm-card"><EmptyState icon="alert" title="Page not found">There is no admin page at this address.</EmptyState></div>;
   }
   if (!can(...item.needs)) {

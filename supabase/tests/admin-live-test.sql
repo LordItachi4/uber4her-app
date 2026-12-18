@@ -142,17 +142,13 @@ select pg_temp.check((select (x->>'offers')::int = 1 from jsonb_array_elements(a
 select pg_temp.as_user('00000000-0000-0000-0000-00000000000f');
 select pg_temp.check((select jsonb_array_length(admin_live_board()->'drivers') = 2), 'finance sees the board too (live.view)');
 
--- ---------- Watch list ----------
+-- ---------- Low-rated drivers (the Classic watch list moved to the Drivers page in 019) ----------
 select pg_temp.as_user('00000000-0000-0000-0000-00000000000b');
-select pg_temp.check(pg_temp.fails($$select admin_watch_list()$$), 'a rider cannot read the watch list');
+select pg_temp.check(pg_temp.fails($$select admin_drivers_list('low')$$), 'a rider cannot list low-rated drivers');
 select pg_temp.as_user('00000000-0000-0000-0000-000000000005');
-select pg_temp.check((select jsonb_array_length(j->'low_drivers') = 1 and j->'low_drivers'->0->>'full_name' = 'Gerda Slow'
-  and j->'unpaid' = 'null'::jsonb and (j->>'open_requests')::int = 2 and (j->>'online_drivers')::int = 3
-  from admin_watch_list() j), 'support sees low-rated drivers and counts, not unpaid trips');
-select pg_temp.as_user('00000000-0000-0000-0000-00000000000f');
-select pg_temp.check((select j->'low_drivers' = 'null'::jsonb and jsonb_array_length(j->'unpaid') = 1
-  and j->'unpaid'->0->>'code' = 'RDONE4' and j::text !~ '(234 5678|000 0003)' from admin_watch_list() j),
-  'finance sees unpaid trips (no phone numbers), not driver ratings');
+select pg_temp.check((select (j->>'total')::int = 1 and j->'rows'->0->>'full_name' = 'Gerda Slow' and (j->'counts'->>'low')::int = 1
+  from admin_drivers_list('low') j), 'support sees the low-rated driver on the Drivers page');
+select pg_temp.check(to_regprocedure('public.admin_watch_list()') is null, 'the Classic watch list is gone');
 
 -- ---------- Mark paid ----------
 select pg_temp.as_user('00000000-0000-0000-0000-000000000005');

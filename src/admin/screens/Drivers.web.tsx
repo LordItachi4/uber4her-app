@@ -17,6 +17,7 @@ const TABS: { key: DriverTab; label: string; empty: string }[] = [
   { key: 'approved', label: 'Approved', empty: 'No approved drivers yet.' },
   { key: 'suspended', label: 'Suspended', empty: 'No suspended drivers.' },
   { key: 'online', label: 'Online now', empty: 'No drivers are online right now.' },
+  { key: 'low', label: 'Low rating', empty: 'No approved driver is rated below 3.5 (with at least 3 ratings). Talk to a driver here before suspending her.' },
 ];
 
 export default function Drivers() {

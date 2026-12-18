@@ -10,7 +10,8 @@ const ADMIN_ONLY = [
   'adm-sidebar', // dashboard stylesheet
   'Set up your authenticator', // MFA screen
   'No data for this period', // overview charts
-  'Current admin tools', // sidebar
+  'Restore this version', // settings history
+  'Talk to a driver here before suspending her', // drivers low-rating tab
   'Search by booking code or name', // safety list
   'Nobody has taken this SOS on yet', // incident page
   'Search by booking code, rider or driver', // rides list

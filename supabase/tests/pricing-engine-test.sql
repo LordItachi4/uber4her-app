@@ -33,9 +33,13 @@ set role authenticated;
 set request.uid = '00000000-0000-0000-0000-00000000000b';
 update pricing_config set base_fare = 1 returning base_fare;  -- 0 rows: riders cannot edit
 set request.uid = '00000000-0000-0000-0000-00000000000a';
-update pricing_config set commission_pct = 12 returning version, commission_pct;
-select count(*) as history_rows from pricing_config_history;
-update pricing_config set commission_pct = 10;
+set request.jwt.claims = '{"aal":"aal2"}';
+-- Since 019 admins change prices only through admin_update_pricing (reason + version check).
+update pricing_config set commission_pct = 12 returning version, commission_pct;  -- 0 rows: no direct edits
+select admin_update_pricing('{"commission_pct": 12}', 'Test: commission to 12 percent', (select version from pricing_config)) ->> 'version' as version;
+select count(*) as history_rows from admin_pricing_history() j, jsonb_array_elements(j->'rows');
+select admin_update_pricing('{"commission_pct": 10}', 'Test: commission back to 10', (select version from pricing_config)) ->> 'version' as version;
+reset request.jwt.claims;
 
 \echo '=== Quote and booking (Katutura -> Maerua Mall) ==='
 set request.uid = '00000000-0000-0000-0000-00000000000b';
