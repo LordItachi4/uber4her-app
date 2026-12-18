@@ -1152,6 +1152,81 @@ function adminUsersDemo(name: string, args: Row) {
     targets: [...new Set(demoAudit.map((l) => l.target_type))].sort() }, error: null };
 }
 
+// ---------- Notifications (021_admin_notifications.sql), mirrored for the preview. Sample data only. ----------
+// Nothing is pushed in the preview; messages land in the sample riders' and drivers' Messages cards.
+type DemoBroadcast = { id: string; created_at: string; sent_by: string | null; sent_by_role: string; audience: string; title: string;
+  body: string; reason: string; people: number; phones: number };
+const demoBroadcasts: DemoBroadcast[] = [
+  { id: 'b-1', created_at: ago(60 * 24 * 6), sent_by: 'u-adm-ops', sent_by_role: 'operations', audience: 'drivers_approved',
+    title: 'New pickup spot at Grove Mall', body: 'Please use the taxi bay at the north entrance for Grove Mall pickups from Monday.',
+    reason: 'Mall security asked us to stop using the main door', people: 2, phones: 0 },
+];
+const demoInbox: { id: string; user_id: string; broadcast_id: string; read_at: string | null }[] = [
+  { id: 'm-1', user_id: IDS.maria, broadcast_id: 'b-1', read_at: null },
+  { id: 'm-2', user_id: IDS.hilma, broadcast_id: 'b-1', read_at: ago(60 * 24 * 5) },
+];
+function demoAudience(group: string): string[] | null {
+  const ok = (id: string) => !profileOf(id)?.blocked;
+  const soon = Date.now() + 30 * 864e5;
+  const exp = (d: Driver) => (['licence_expiry', 'permit_expiry', 'prdp_expiry', 'roadworthy_expiry', 'insurance_expiry'] as const)
+    .some((k) => !d[k] || new Date(d[k] as string).getTime() < soon);
+  if (group === 'riders') return db.profiles.filter((p) => p.role === 'rider' && !p.blocked).map((p) => p.id);
+  const drivers = db.drivers.filter((d) => profileOf(d.id)?.role === 'driver' && ok(d.id));
+  if (group === 'drivers') return drivers.map((d) => d.id);
+  if (group === 'drivers_approved') return drivers.filter((d) => d.status === 'approved').map((d) => d.id);
+  if (group === 'drivers_pending') return drivers.filter((d) => d.status === 'pending').map((d) => d.id);
+  if (group === 'drivers_expiring') return drivers.filter((d) => d.status !== 'suspended' && exp(d)).map((d) => d.id);
+  return null;
+}
+const DEMO_LINK = /(https?:\/\/|www\.|\b[a-z0-9-]+\.(com|net|org|na|co|io|me|ly|app|link|info|biz|xyz|za|page|site|online|gl|gd|to)\b)/i;
+function adminNotifyDemo(name: string, args: Row) {
+  const phones = (ids: string[]) => new Set(db.push_tokens.filter((x) => ids.includes(x.user_id)).map((x) => x.user_id)).size;
+  const lastHour = () => demoBroadcasts.filter((b) => b.sent_by === me && Date.now() - new Date(b.created_at).getTime() < 3600e3).length;
+  if (name === 'admin_notify_preview') {
+    const ids = demoAudience(args.p_group);
+    if (!ids) return err('Unknown group');
+    return { data: { group: args.p_group, people: ids.length, phones: phones(ids), sent_last_hour: lastHour() }, error: null };
+  }
+  if (name === 'admin_notify_send') {
+    const why = String(args.p_reason ?? '').trim(), t = String(args.p_title ?? '').trim(), b = String(args.p_body ?? '').trim();
+    if (why.length < 10) return err('Write a reason of at least 10 characters');
+    if (why.length > 300) return err('Keep the reason under 300 characters');
+    if (t.length < 3) return err('Write a title of at least 3 characters');
+    if (t.length > 60) return err('Keep the title under 60 characters');
+    if (b.length < 10) return err('Write a message of at least 10 characters');
+    if (b.length > 240) return err('Keep the message under 240 characters');
+    if (DEMO_LINK.test(`${t} ${b}`)) return err('Web links are not allowed in messages');
+    if (lastHour() >= 5) return err('You can send 5 messages an hour. Try again later.');
+    const ids = demoAudience(args.p_group);
+    if (!ids) return err('Unknown group');
+    if (Number(args.p_expected_people) !== ids.length) return err(`The group changed since you checked it (now ${ids.length} people). Check it again before sending.`);
+    if (!ids.length) return err('Nobody is in this group');
+    const id = `b-${uid()}`;
+    demoBroadcasts.push({ id, created_at: new Date().toISOString(), sent_by: me, sent_by_role: 'owner', audience: args.p_group, title: t, body: b,
+      reason: why, people: ids.length, phones: phones(ids) });
+    for (const u of ids) demoInbox.push({ id: `m-${uid()}`, user_id: u, broadcast_id: id, read_at: null });
+    demoLog('notify.send', 'broadcast', id, why, { group: args.p_group, people: ids.length, phones: phones(ids), title: t });
+    return { data: { id, people: ids.length, phones: phones(ids) }, error: null };
+  }
+  // admin_notify_history
+  const page = Math.max(1, Number(args.p_page) || 1);
+  const rows = [...demoBroadcasts].sort((a, b) => b.created_at.localeCompare(a.created_at));
+  return { data: { rows: rows.slice((page - 1) * 20, page * 20).map((b) => ({ ...b, sent_by: undefined, sent_by_name: demoAdminName(b.sent_by),
+    read: demoInbox.filter((m) => m.broadcast_id === b.id && m.read_at).length })), total: rows.length, page, per_page: 20 }, error: null };
+}
+function myMessagesDemo(name: string, args: Row) {
+  if (name === 'mark_messages_read') {
+    const ids: string[] = args.ids ?? [];
+    let n = 0;
+    for (const m of demoInbox) if (m.user_id === me && ids.includes(m.id) && !m.read_at) { m.read_at = new Date().toISOString(); n++; }
+    return { data: n, error: null };
+  }
+  return { data: demoInbox.filter((m) => m.user_id === me).map((m) => {
+    const b = demoBroadcasts.find((x) => x.id === m.broadcast_id)!;
+    return { id: m.id, created_at: b.created_at, title: b.title, body: b.body, read_at: m.read_at };
+  }).sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, 20), error: null };
+}
+
 function adminRpc(name: string, args: Row) {
   if (profileOf(me)?.role !== 'admin') return { data: null, error: { message: 'Admins only', code: '42501' } };
   demoHeartbeat();
@@ -1201,6 +1276,7 @@ function adminRpc(name: string, args: Row) {
   if (['admin_settings', 'admin_update_pricing', 'admin_pricing_history', 'admin_restore_pricing'].includes(name)) return adminSettings(name, args);
   if (['admin_users_list', 'admin_add_user', 'admin_set_user_role', 'admin_set_user_active', 'admin_audit_list', 'admin_audit_export'].includes(name))
     return adminUsersDemo(name, args);
+  if (['admin_notify_preview', 'admin_notify_send', 'admin_notify_history'].includes(name)) return adminNotifyDemo(name, args);
   if (name === 'admin_recent_activity') {
     const n = Math.min(Math.max(Number(args.p_limit) || 20, 1), 100);
     const trip = (r: Ride) => [r.pickup_area ?? 'pickup', r.dropoff_area ?? 'drop-off'].join(' to ');
@@ -1264,6 +1340,7 @@ function rpc(name: string, args: Row) {
     const isAdmin = profileOf(me)?.role === 'admin';
     return { data: { is_admin_account: isAdmin, mfa_done: true, role: isAdmin ? 'owner' : null, permissions: isAdmin ? OWNER_PERMISSIONS : [] }, error: null };
   }
+  if (name === 'my_messages' || name === 'mark_messages_read') return me ? myMessagesDemo(name, args) : err('Sign in first');
   if (name.startsWith('admin_') && name !== 'admin_mark_paid') return adminRpc(name, args); // mark paid is handled with the ride functions below
   if (name === 'quote_trip') {
     const { pickup_lat, pickup_lng, dropoff_lat, dropoff_lng } = args;
