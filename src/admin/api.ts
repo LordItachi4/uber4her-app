@@ -808,3 +808,60 @@ export async function notifyHistory(page: number): Promise<BroadcastHistory> {
   if (error) throw error;
   return data as BroadcastHistory;
 }
+
+// ---------- Analytics & Reports (Task A12, supabase/migrations/022_admin_analytics.sql) ----------
+// Needs analytics.view (every role). Totals only: no names, phones, addresses or ride IDs. Places and routes with
+// fewer than 3 trips are added up as "Other". Money comes back only with finance.view, incidents only with safety.view.
+
+export type AnalyticsReport = 'demand' | 'service' | 'pricing' | 'people';
+export type Minutes = { trips: number; median: number | null; p90: number | null };
+export type PlaceRow = { name: string; requests: number; completed: number; other: boolean };
+export type DemandReport = {
+  totals: { requests: number; completed: number; cancelled: number; scheduled: number };
+  grid: { day: number; hour: number; requests: number; completed: number }[]; // day 1 = Monday, Windhoek time
+  pickup_areas: PlaceRow[];
+  dropoff_areas: PlaceRow[];
+  routes: PlaceRow[];
+  as_of: string;
+};
+export type ServiceReport = {
+  funnel: { requested: number; got_offer: number; driver_chosen: number; completed: number; still_open: number };
+  cancellations: { by: 'rider' | 'driver' | 'admin' | 'system'; stage: 'before_driver' | 'before_pickup' | 'during_trip'; trips: number }[];
+  waits: { to_first_offer: Minutes; to_driver_chosen: Minutes; pickup: Minutes; trip: Minutes };
+  unit: 'day' | 'week';
+  trend: { at: string; requests: number; completed: number }[];
+  as_of: string;
+};
+export type PricingReport = {
+  vs_recommended: { trips: number; below: number; at: number; above: number;
+    median_fare: number | null; median_recommended: number | null; median_diff_pct: number | null };
+  offers: { requests: number; offers: number; per_request: Record<'0' | '1' | '2' | '3' | '4+', number>;
+    with_counter: number; counters: number; rider_raised: number };
+  money: null | { trip_value: number; commission_owed: number; trips: number;
+    by_area: { name: string; trips: number; trip_value: number; commission_owed: number; other: boolean }[] };
+  money_allowed: boolean;
+  as_of: string;
+};
+export type PeopleReport = {
+  weekly: { week: string; riders: number; drivers: number; approved: number }[];
+  drivers: { active: number; approved_now: number; trips_per_active: number | null; median_trips: number | null };
+  riders: { requested: number; rode: number; repeat: number };
+  ratings: Record<'drivers' | 'riders', { count: number; average: number | null; low: number }>;
+  safety: null | { sos: number; reports: number; completed_trips: number; per_1000_trips: number | null };
+  safety_allowed: boolean;
+  as_of: string;
+};
+export type AnalyticsData = { demand: DemandReport; service: ServiceReport; pricing: PricingReport; people: PeopleReport };
+
+export async function analytics<R extends AnalyticsReport>(report: R, from: Date, to: Date): Promise<AnalyticsData[R]> {
+  const { data, error } = await supabase.rpc(`admin_analytics_${report}`, { p_from: from.toISOString(), p_to: to.toISOString() });
+  if (error) throw error;
+  return data as AnalyticsData[R];
+}
+
+/** The same totals as the section, for a CSV download. The download is written to the audit log. */
+export async function analyticsExport<R extends AnalyticsReport>(report: R, from: Date, to: Date): Promise<AnalyticsData[R]> {
+  const { data, error } = await supabase.rpc('admin_analytics_export', { p_report: report, p_from: from.toISOString(), p_to: to.toISOString() });
+  if (error) throw error;
+  return data as AnalyticsData[R];
+}

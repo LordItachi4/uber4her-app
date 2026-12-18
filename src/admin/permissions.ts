@@ -41,7 +41,7 @@ export const NAV: NavItem[] = [
   { key: 'drivers', label: 'Drivers', group: 'People', icon: 'drivers', needs: ['people.view'], built: true, task: 'A3' },
   { key: 'finance', label: 'Payments & Finance', group: 'Money', icon: 'finance', needs: ['finance.view'], built: true, task: 'A8' },
   { key: 'safety', label: 'Safety & Incidents', group: 'Safety', icon: 'safety', needs: ['safety.view'], built: true, task: 'A4' },
-  { key: 'analytics', label: 'Analytics & Reports', group: 'Insights', icon: 'analytics', needs: ['analytics.view'], built: false, task: 'A12' },
+  { key: 'analytics', label: 'Analytics & Reports', group: 'Insights', icon: 'analytics', needs: ['analytics.view'], built: true, task: 'A12' },
   { key: 'notifications', label: 'Notifications', group: 'Platform', icon: 'notifications', needs: ['notifications.send'], built: true, task: 'A11' },
   { key: 'settings', label: 'System Settings', group: 'Platform', icon: 'settings', needs: ['settings.pricing', 'settings.commission'], built: true, task: 'A9' },
   { key: 'admins', label: 'Admin Users & Permissions', group: 'Platform', icon: 'admins', needs: ['admins.manage', 'audit.view'], built: true, task: 'A10' },

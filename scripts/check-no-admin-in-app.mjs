@@ -27,6 +27,7 @@ const ADMIN_ONLY = [
   'Search admins by name or email', // admin users list
   'Search reasons or IDs in the audit log', // audit log
   'What they will see', // notifications compose
+  'Busiest pickup areas', // analytics demand
 ];
 
 function bundleText(platform) {
