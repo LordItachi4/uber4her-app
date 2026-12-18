@@ -174,20 +174,37 @@ const HISTORY: [number, 'completed' | 'cancelled', string, string][] = [
   [2 * 24 + 10, 'completed', 'Hochland Park', 'Maerua Mall'], [2 * 24 + 3, 'completed', 'Windhoek West', 'Eros'],
   [3 * 24 + 2, 'completed', 'Kleine Kuppe', 'Olympia'], [8, 'completed', 'Pionierspark', 'Windhoek CBD'],
 ];
+// More sample trips over the last four weeks, so Analytics has repeating routes and rush hours to show.
+const ROUTES: [string, string][] = [['Katutura', 'Windhoek CBD'], ['Klein Windhoek', 'Maerua Mall'], ['Khomasdal', 'Windhoek CBD'], ['Eros', 'Klein Windhoek']];
+for (let k = 0; k < 30; k++) {
+  const day = 7 + Math.floor(k * 0.7); // 7 to 27 days ago
+  const hour = [7, 8, 17, 18, 12, 7, 17, 20][k % 8];
+  const now = new Date(Date.now() + 2 * 3600e3); // Windhoek clock
+  const hoursAgo = day * 24 + (now.getUTCHours() - hour) + (k % 3) * 0.25;
+  HISTORY.push([hoursAgo, k % 7 === 3 ? 'cancelled' : 'completed', ...(k % 9 === 8 ? ['Olympia', 'UNAM'] as [string, string] : ROUTES[k % 4])]);
+}
+const FARE_SHIFT = [0, 0, -0.1, 0.08, 0, -0.05];
 HISTORY.forEach(([hoursAgo, status, from, to], i) => {
   const a = { lat: -22.57 - (i % 4) * 0.01, lng: 17.06 + (i % 3) * 0.015 };
   const b = { lat: -22.56 - (i % 3) * 0.012, lng: 17.09 - (i % 2) * 0.01 };
   const p = seedPrices(a, b, new Date(Date.now() - hoursAgo * 3600e3));
   const done = status === 'completed';
+  const fare = Math.round(p.recommended_fare * (1 + FARE_SHIFT[i % FARE_SHIFT.length]));
   db.rides.push({
     id: `r-hist-${i}`, code: `H${String(i + 1).padStart(2, '0')}SMP`, rider_id: IDS.ndapewa, driver_id: done ? IDS.hilma : null,
     pickup_area: from, pickup_text: from, pickup_lat: a.lat, pickup_lng: a.lng, dropoff_area: to, dropoff_text: to, dropoff_lat: b.lat, dropoff_lng: b.lng,
     ...p, offered_fare: p.recommended_fare, paid: done && i % 3 !== 0, scheduled_at: null, payment_method: i % 4 === 1 ? 'eft' : i % 4 === 2 ? 'ewallet' : 'cash',
     passengers: [{ name: 'Ndapewa Haufiku', type: 'woman' }], trusted_contact_name: null, trusted_contact_phone: null, notes: null,
-    status, cancelled_by: done ? null : 'rider', cancel_reason: done ? null : 'Plans changed', fare: done ? p.recommended_fare : null,
-    commission_pct: done ? 10 : null, driver_earnings: done ? driverEarnings({ commission_pct: 10 }, p.recommended_fare) : null,
-    created_at: ago(hoursAgo * 60), completed_at: done ? ago(hoursAgo * 60 - Math.round(p.duration_min + 6)) : null,
-  });
+    status, cancelled_by: done ? null : 'rider', cancel_reason: done ? null : 'Plans changed', fare: done ? fare : null,
+    commission_pct: done ? 10 : null, driver_earnings: done ? driverEarnings({ commission_pct: 10 }, fare) : null,
+    created_at: ago(hoursAgo * 60), accepted_at: done ? ago(hoursAgo * 60 - 3 - (i % 4)) : null,
+    started_at: done ? ago(hoursAgo * 60 - 10 - (i % 5) * 2) : null,
+    completed_at: done ? ago(hoursAgo * 60 - Math.round(p.duration_min + 16)) : null,
+  } as Ride);
+  if (done) {
+    db.ride_offers.push({ id: `o-hist-${i}`, ride_id: `r-hist-${i}`, driver_id: IDS.hilma, amount: fare, status: 'chosen',
+      counter_count: fare !== p.recommended_fare ? 1 : 0, created_at: ago(hoursAgo * 60 - 1 - (i % 3)) });
+  }
 });
 
 // History for the seed trips.
@@ -1214,6 +1231,156 @@ function adminNotifyDemo(name: string, args: Row) {
   return { data: { rows: rows.slice((page - 1) * 20, page * 20).map((b) => ({ ...b, sent_by: undefined, sent_by_name: demoAdminName(b.sent_by),
     read: demoInbox.filter((m) => m.broadcast_id === b.id && m.read_at).length })), total: rows.length, page, per_page: 20 }, error: null };
 }
+// ---------- Analytics & Reports (022_admin_analytics.sql), mirrored for the preview. Sample data only. ----------
+function adminAnalyticsDemo(name: string, args: Row) {
+  const perms: string[] = OWNER_PERMISSIONS; // the demo admin is an owner
+  const need = (p: string) => perms.includes(p);
+  const report = name === 'admin_analytics_export' ? String(args.p_report ?? '') : name.replace('admin_analytics_', '');
+  if (!['demand', 'service', 'pricing', 'people'].includes(report)) return err('Unknown report');
+  const t = (x: string | null | undefined) => (x ? new Date(x).getTime() : NaN);
+  const from = t(args.p_from), to = t(args.p_to);
+  if (Number.isNaN(from) || Number.isNaN(to)) return err('Choose a period');
+  if (!(to > from)) return err('The end of the period is before the start');
+  if (to - from > 400 * 86400e3) return err('Choose at most 400 days');
+  if (from > Date.now()) return err('The period starts in the future');
+  const inP = (x: string | null | undefined) => t(x) >= from && t(x) < to;
+  const rides = db.rides.filter((r) => inP(r.created_at)) as (Ride & Row)[];
+  const done = rides.filter((r) => r.status === 'completed');
+  const local = (x: string) => new Date(t(x) + WINDHOEK_MS);
+  const area = (a: string | null | undefined) => (a ?? '').trim() || 'Area not known';
+  const fold = <T extends { name: string; n: number }>(rows: T[], add: (a: T, b: T) => T, by: (r: T) => number = (r) => r.n) => {
+    const ranked = [...rows].sort((a, b) => by(b) - by(a) || a.name.localeCompare(b.name));
+    const kept = ranked.filter((r, i) => r.n >= 3 && i < 10).map((r) => ({ ...r, other: false }));
+    const rest = ranked.filter((r, i) => !(r.n >= 3 && i < 10));
+    return rest.length ? [...kept, { ...rest.slice(1).reduce(add, rest[0]), name: 'Other', other: true }] : kept;
+  };
+  const places = (key: (r: Ride & Row) => string) => {
+    const g = new Map<string, { name: string; n: number; c: number }>();
+    for (const r of rides) {
+      const k = key(r);
+      const x = g.get(k) ?? { name: k, n: 0, c: 0 };
+      x.n++; if (r.status === 'completed') x.c++;
+      g.set(k, x);
+    }
+    return fold([...g.values()], (a, b) => ({ name: 'Other', n: a.n + b.n, c: a.c + b.c }))
+      .map((x) => ({ name: x.name, requests: x.n, completed: x.c, other: x.other }));
+  };
+  const q = (v: number[], p: number) => {
+    const s = [...v].sort((a, b) => a - b);
+    if (!s.length) return null;
+    const pos = (s.length - 1) * p, lo = Math.floor(pos);
+    return Math.round((s[lo] + (s[Math.min(lo + 1, s.length - 1)] - s[lo]) * (pos - lo)) * 10) / 10;
+  };
+  const minutes = (v: number[]) => { const ok = v.filter((x) => Number.isFinite(x) && x >= 0); return { trips: ok.length, median: q(ok, 0.5), p90: q(ok, 0.9) }; };
+  const offersOf = (id: string) => db.ride_offers.filter((o) => o.ride_id === id);
+  const asOf = new Date().toISOString();
+  let data: Row;
+  if (report === 'demand') {
+    const grid = new Map<string, Row>();
+    for (const r of rides) {
+      const d = local(r.created_at), day = ((d.getUTCDay() + 6) % 7) + 1, hour = d.getUTCHours();
+      const c = grid.get(`${day}-${hour}`) ?? { day, hour, requests: 0, completed: 0 };
+      c.requests++; if (r.status === 'completed') c.completed++;
+      grid.set(`${day}-${hour}`, c);
+    }
+    data = {
+      totals: { requests: rides.length, completed: done.length, cancelled: rides.filter((r) => r.status === 'cancelled').length,
+        scheduled: rides.filter((r) => r.scheduled_at).length },
+      grid: [...grid.values()].sort((a, b) => a.day - b.day || a.hour - b.hour),
+      pickup_areas: places((r) => area(r.pickup_area)), dropoff_areas: places((r) => area(r.dropoff_area)),
+      routes: places((r) => `${area(r.pickup_area)} → ${area(r.dropoff_area)}`), as_of: asOf,
+    };
+  } else if (report === 'service') {
+    const now = rides.filter((r) => !r.scheduled_at);
+    const first = (r: Ride) => Math.min(...offersOf(r.id).map((o) => t(o.created_at)));
+    const cancels = new Map<string, Row>();
+    for (const r of rides.filter((x) => x.status === 'cancelled')) {
+      const by = r.cancelled_by ?? 'system', stage = !r.accepted_at ? 'before_driver' : !r.started_at ? 'before_pickup' : 'during_trip';
+      const c = cancels.get(`${by}-${stage}`) ?? { by, stage, trips: 0 };
+      c.trips++; cancels.set(`${by}-${stage}`, c);
+    }
+    const unit = to - from <= 62 * 86400e3 ? 'day' : 'week';
+    const startOf = (ms: number) => {
+      const d = new Date(ms + WINDHOEK_MS);
+      const day = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) - (unit === 'week' ? ((d.getUTCDay() + 6) % 7) * 86400e3 : 0);
+      return day - WINDHOEK_MS;
+    };
+    const trend: Row[] = [];
+    for (let b = startOf(from); b <= startOf(to - 1); b += (unit === 'day' ? 1 : 7) * 86400e3) {
+      const inB = rides.filter((r) => startOf(t(r.created_at)) === b);
+      trend.push({ at: new Date(b).toISOString(), requests: inB.length, completed: inB.filter((r) => r.status === 'completed').length });
+    }
+    data = {
+      funnel: { requested: rides.length, got_offer: rides.filter((r) => offersOf(r.id).length).length,
+        driver_chosen: rides.filter((r) => r.accepted_at).length, completed: done.length,
+        still_open: rides.filter((r) => !['completed', 'cancelled'].includes(r.status)).length },
+      cancellations: [...cancels.values()].sort((a, b) => `${a.by}${a.stage}`.localeCompare(`${b.by}${b.stage}`)),
+      waits: {
+        to_first_offer: minutes(now.map((r) => (first(r) - t(r.created_at)) / 60000)),
+        to_driver_chosen: minutes(now.map((r) => (t(r.accepted_at) - t(r.created_at)) / 60000)),
+        pickup: minutes(now.map((r) => (t(r.started_at) - t(r.accepted_at)) / 60000)),
+        trip: minutes(rides.map((r) => (t(r.completed_at) - t(r.started_at)) / 60000)),
+      },
+      unit, trend, as_of: asOf,
+    };
+  } else if (report === 'pricing') {
+    const priced = rides.filter((r) => r.fare != null && Number(r.recommended_fare) > 0);
+    const rec = (r: Row) => Number(r.recommended_fare);
+    const counts = rides.map((r) => offersOf(r.id).length);
+    const counters = rides.map((r) => offersOf(r.id).reduce((a, o) => a + (o.counter_count ?? 0), 0));
+    const byArea = new Map<string, { name: string; n: number; v: number; c: number }>();
+    for (const r of done.filter((x) => x.fare != null)) {
+      const k = area(r.pickup_area), x = byArea.get(k) ?? { name: k, n: 0, v: 0, c: 0 };
+      x.n++; x.v += r.fare!; x.c += commission(r); byArea.set(k, x);
+    }
+    const areas = fold([...byArea.values()], (a, b) => ({ name: 'Other', n: a.n + b.n, v: a.v + b.v, c: a.c + b.c }), (r) => r.v);
+    const r2 = (n: number) => Math.round(n * 100) / 100;
+    data = {
+      vs_recommended: { trips: priced.length, below: priced.filter((r) => r.fare! < rec(r) * 0.98).length,
+        at: priced.filter((r) => r.fare! >= rec(r) * 0.98 && r.fare! <= rec(r) * 1.02).length, above: priced.filter((r) => r.fare! > rec(r) * 1.02).length,
+        median_fare: q(priced.map((r) => r.fare!), 0.5), median_recommended: q(priced.map(rec), 0.5),
+        median_diff_pct: q(priced.map((r) => (r.fare! / rec(r) - 1) * 100), 0.5) },
+      offers: { requests: rides.length, offers: counts.reduce((a, b) => a + b, 0),
+        per_request: { '0': counts.filter((n) => n === 0).length, '1': counts.filter((n) => n === 1).length, '2': counts.filter((n) => n === 2).length,
+          '3': counts.filter((n) => n === 3).length, '4+': counts.filter((n) => n >= 4).length },
+        with_counter: counters.filter((n) => n > 0).length, counters: counters.reduce((a, b) => a + b, 0),
+        rider_raised: rides.filter((r) => (r.offer_changes ?? 0) > 0).length },
+      money: need('finance.view') ? { trip_value: r2(areas.reduce((a, x) => a + x.v, 0)), commission_owed: r2(areas.reduce((a, x) => a + x.c, 0)),
+        trips: areas.reduce((a, x) => a + x.n, 0),
+        by_area: areas.map((x) => ({ name: x.name, trips: x.n, trip_value: r2(x.v), commission_owed: r2(x.c), other: x.other })) } : null,
+      money_allowed: need('finance.view'), as_of: asOf,
+    };
+  } else {
+    const weekStart = (ms: number) => { const d = new Date(ms + WINDHOEK_MS); return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) - ((d.getUTCDay() + 6) % 7) * 86400e3 - WINDHOEK_MS; };
+    const weekly: Row[] = [];
+    for (let w = weekStart(from); w <= weekStart(to - 1); w += 7 * 86400e3) {
+      const inW = (x: string | null | undefined) => inP(x) && weekStart(t(x)) === w;
+      weekly.push({ week: new Date(w).toISOString(), riders: db.profiles.filter((p) => p.role === 'rider' && inW((p as Row).created_at)).length,
+        drivers: db.drivers.filter((d) => inW((d as Row).created_at)).length, approved: db.drivers.filter((d) => inW((d as Row).approved_at)).length });
+    }
+    const per = new Map<string, number>();
+    for (const r of done) if (r.driver_id) per.set(r.driver_id, (per.get(r.driver_id) ?? 0) + 1);
+    const riders = new Map<string, { n: number; c: number }>();
+    for (const r of rides) { const x = riders.get(r.rider_id) ?? { n: 0, c: 0 }; x.n++; if (r.status === 'completed') x.c++; riders.set(r.rider_id, x); }
+    const rated = (role: string) => {
+      const g = db.ratings.filter((x) => inP(x.created_at) && profileOf(x.ratee_id)?.role === role);
+      return { count: g.length, average: g.length ? Math.round((g.reduce((a, x) => a + x.stars, 0) / g.length) * 100) / 100 : null, low: g.filter((x) => x.stars <= 2).length };
+    };
+    const inc = db.incidents.filter((i) => inP(i.created_at));
+    data = {
+      weekly,
+      drivers: { active: per.size, approved_now: db.drivers.filter((d) => d.status === 'approved').length,
+        trips_per_active: per.size ? Math.round((done.length / per.size) * 10) / 10 : null, median_trips: q([...per.values()], 0.5) },
+      riders: { requested: riders.size, rode: [...riders.values()].filter((x) => x.c >= 1).length, repeat: [...riders.values()].filter((x) => x.c >= 2).length },
+      ratings: { drivers: rated('driver'), riders: rated('rider') },
+      safety: need('safety.view') ? { sos: inc.filter((i) => i.kind === 'sos').length, reports: inc.filter((i) => i.kind === 'report').length,
+        completed_trips: done.length, per_1000_trips: done.length ? Math.round((inc.length * 1000 / done.length) * 10) / 10 : null } : null,
+      safety_allowed: need('safety.view'), as_of: asOf,
+    };
+  }
+  if (name === 'admin_analytics_export') demoLog('analytics.export', 'analytics', report, null, { report, from: args.p_from, to: args.p_to });
+  return { data, error: null };
+}
 function myMessagesDemo(name: string, args: Row) {
   if (name === 'mark_messages_read') {
     const ids: string[] = args.ids ?? [];
@@ -1277,6 +1444,7 @@ function adminRpc(name: string, args: Row) {
   if (['admin_users_list', 'admin_add_user', 'admin_set_user_role', 'admin_set_user_active', 'admin_audit_list', 'admin_audit_export'].includes(name))
     return adminUsersDemo(name, args);
   if (['admin_notify_preview', 'admin_notify_send', 'admin_notify_history'].includes(name)) return adminNotifyDemo(name, args);
+  if (name.startsWith('admin_analytics_')) return adminAnalyticsDemo(name, args);
   if (name === 'admin_recent_activity') {
     const n = Math.min(Math.max(Number(args.p_limit) || 20, 1), 100);
     const trip = (r: Ride) => [r.pickup_area ?? 'pickup', r.dropoff_area ?? 'drop-off'].join(' to ');

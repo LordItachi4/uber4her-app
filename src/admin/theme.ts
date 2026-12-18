@@ -28,6 +28,7 @@ export const t = {
   chartCompleted: '#1f6b3a',
   chartCancelled: '#c46a1b',
   chartOpen: '#c9d1cc',
+  chartBlue: '#2f6db5', // second series next to green or orange (checked with the palette validator)
   font: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif',
   sidebarWidth: 256,
   railWidth: 64,
@@ -197,7 +198,23 @@ a.adm-kpi:hover { border-color:${t.primary}; }
 .adm-act-meta { font-size:12px; color:${t.muted}; }
 .adm-scroll { max-height:420px; overflow-y:auto; }
 
+.adm-heat-wrap { overflow-x:auto; }
+.adm-heat { position:relative; min-width:520px; display:flex; flex-direction:column; gap:2px; }
+.adm-heat-row { display:grid; grid-template-columns:36px repeat(24, minmax(0,1fr)); gap:2px; align-items:center; }
+.adm-heat-cell { height:22px; border-radius:3px; }
+.adm-heat-day, .adm-heat-hour { font-size:11px; color:${t.muted}; font-variant-numeric:tabular-nums; }
+.adm-heat-scale { display:inline-flex; align-items:center; gap:3px !important; }
+.adm-two { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:24px; margin-bottom:24px; }
+.adm-bars td { vertical-align:middle; }
+.adm-bar-track { background:${t.bg}; border-radius:4px; height:8px; min-width:60px; }
+.adm-bar-fill { height:8px; border-radius:4px; background:${t.primary}; }
+.adm-bar-other .adm-bar-fill { background:${t.chartOpen}; }
+.adm-split { display:flex; gap:2px; height:16px; border-radius:4px; overflow:hidden; margin:8px 0 12px; }
+.adm-split > span { display:block; height:100%; }
+.adm-locked { display:flex; gap:10px; align-items:center; color:${t.muted}; font-size:13px; }
+
 @media (max-width:1279px) { .adm-kpis { grid-template-columns:repeat(2, minmax(0,1fr)); } .adm-row2 { grid-template-columns:minmax(0,1fr); } }
+@media (max-width:1023px) { .adm-two { grid-template-columns:minmax(0,1fr); } }
 @media (max-width:767px) { .adm-kpis { grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:12px; } .adm-kpi-value { font-size:24px; }
   .adm-pageheader { flex-direction:column; align-items:flex-start; } }
 
