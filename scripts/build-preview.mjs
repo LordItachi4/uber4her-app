@@ -58,7 +58,7 @@ if (isPublic) {
   writeFileSync(join(outDir, '.nojekyll'), '');
   // GitHub Pages uses only the site's top-level 404.html, which sends every unknown /app/... path to the app's
   // start page. Give each admin address its own copy of the page so /admin links and reloads open the dashboard.
-  const adminPaths = ['admin', 'admin/sign-in', 'admin/mfa', 'admin/classic', ...['live', 'rides', 'passengers', 'drivers',
+  const adminPaths = ['admin', 'admin/sign-in', 'admin/mfa', ...['live', 'rides', 'passengers', 'drivers',
     'finance', 'safety', 'analytics', 'notifications', 'settings', 'admins'].map((k) => `admin/${k}`)];
   for (const p of adminPaths) {
     mkdirSync(join(outDir, p), { recursive: true });

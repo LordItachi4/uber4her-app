@@ -1,12 +1,13 @@
 // Confirmation for any action that changes data. Cancel has focus first, Escape closes it,
 // and an optional written reason is required before the action can run (the reason goes into the audit log).
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { errorText } from '../../lib/supabase';
 
 type Props = {
   open: boolean;
   title: string;
   message: string; // says exactly what will happen
+  details?: ReactNode; // e.g. the list of changes, shown under the message
   confirmLabel: string;
   cancelLabel?: string; // default "Cancel"; change it when the action itself is a cancel
   danger?: boolean;
@@ -16,7 +17,7 @@ type Props = {
   onClose: () => void;
 };
 
-export function ConfirmDialog({ open, title, message, confirmLabel, cancelLabel = 'Cancel', danger, reason, choice, onConfirm, onClose }: Props) {
+export function ConfirmDialog({ open, title, message, details, confirmLabel, cancelLabel = 'Cancel', danger, reason, choice, onConfirm, onClose }: Props) {
   const [text, setText] = useState('');
   const [picked, setPicked] = useState('');
   const [busy, setBusy] = useState(false);
@@ -62,6 +63,7 @@ export function ConfirmDialog({ open, title, message, confirmLabel, cancelLabel 
       <div className="adm-dialog" role="alertdialog" aria-modal="true" aria-labelledby="adm-dlg-title" aria-describedby="adm-dlg-msg">
         <h3 id="adm-dlg-title">{title}</h3>
         <p id="adm-dlg-msg">{message}</p>
+        {details}
         {error ? <div className="adm-alert adm-alert-error" role="alert">{error}</div> : null}
         {choice ? (
           <div className="adm-field">

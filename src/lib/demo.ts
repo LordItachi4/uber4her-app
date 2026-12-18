@@ -389,15 +389,8 @@ class Query implements PromiseLike<any> {
           if ('min_fare' in patch && patch.min_fare != null && !(patch.min_fare > 0 && patch.min_fare <= 2000))
             return err('Your minimum fare must be between N$1 and N$2000');
         } else if (t === 'pricing_config') {
-          if (!isAdmin) return err('Only an admin can change prices');
-          const problems = validatePricingConfig(patch);
-          if (problems.length) return err(problems[0]);
-          delete patch.id;
-          Object.assign(patch, { version: r.version + 1, updated_at: new Date().toISOString(), updated_by: me });
-          Object.assign(r, patch);
-          db.pricing_config_history.push({ id: db.pricing_config_history.length + 1, version: r.version, settings: { ...r }, changed_by: me, changed_at: r.updated_at });
-          emit(t, 'UPDATE', r);
-          continue;
+          // 019: nobody edits the table directly; admins use admin_update_pricing.
+          return err('Prices change only through System Settings');
         } else if (t === 'rides') {
           return err('Rides change only through ride actions');
         } else if (t !== 'incidents' && t !== 'push_tokens') {
@@ -559,10 +552,10 @@ function adminDrivers(name: string, args: Row) {
   const need = (p: string) => perms.includes(p);
   if (name === 'admin_drivers_list') {
     const tab = String(args.p_tab ?? 'pending');
-    if (!['pending', 'approved', 'suspended', 'online'].includes(tab)) return err('Unknown tab');
+    if (!['pending', 'approved', 'suspended', 'online', 'low'].includes(tab)) return err('Unknown tab');
     const q = String(args.p_search ?? '').trim().toLowerCase();
     const page = Math.max(1, Number(args.p_page) || 1);
-    const match = db.drivers.filter((d) => (tab === 'online' ? onlineNow(d) : d.status === tab)).filter((d) => {
+    const match = db.drivers.filter((d) => (tab === 'online' ? onlineNow(d) : tab === 'low' ? lowRated(d) : d.status === tab)).filter((d) => {
       if (!q) return true;
       const p = profileOf(d.id);
       return (p?.full_name ?? '').toLowerCase().includes(q) || normalPlate(d.plate).includes(normalPlate(q)) || d.permit_number.toLowerCase().includes(q);
@@ -575,7 +568,7 @@ function adminDrivers(name: string, args: Row) {
     });
     return { data: { rows, total: match.length, page, per_page: 25, counts: {
       pending: db.drivers.filter((d) => d.status === 'pending').length, approved: db.drivers.filter((d) => d.status === 'approved').length,
-      suspended: db.drivers.filter((d) => d.status === 'suspended').length, online: db.drivers.filter(onlineNow).length } }, error: null };
+      suspended: db.drivers.filter((d) => d.status === 'suspended').length, online: db.drivers.filter(onlineNow).length, low: db.drivers.filter(lowRated).length } }, error: null };
   }
   const d = db.drivers.find((x) => x.id === args.p_driver);
   if (!d) return err('Driver not found');
@@ -889,6 +882,64 @@ function adminPassengers(name: string, args: Row) {
   return { data: p.phone ?? null, error: null };
 }
 
+// ---------- System Settings (019_admin_settings.sql), mirrored for the preview. Sample data only. ----------
+const lowRated = (d: Driver) => {
+  const p = profileOf(d.id);
+  return d.status === 'approved' && (p?.rating_count ?? 0) >= 3 && Number(p?.rating_avg) < 3.5;
+};
+const PRICE_SKIP = ['id', 'version', 'currency', 'updated_at', 'updated_by'];
+function priceDiff(a: Row, b: Row) {
+  const out: Row = {};
+  for (const k of Object.keys(b)) if (!PRICE_SKIP.includes(k) && JSON.stringify(a?.[k]) !== JSON.stringify(b[k])) out[k] = { from: a?.[k] ?? null, to: b[k] };
+  return out;
+}
+function adminSettings(name: string, args: Row) {
+  const perms = OWNER_PERMISSIONS; // the demo admin is an owner
+  const c = db.pricing_config[0];
+  if (name === 'admin_settings') {
+    return { data: { config: { ...c, updated_by: undefined }, updated_by_name: firstName(profileOf(c.updated_by)?.full_name),
+      market: { open_requests: db.rides.filter((r) => r.status === 'requested').length,
+        online_drivers: db.drivers.filter((x) => x.status === 'approved' && x.is_online).length },
+      can_edit: { pricing: perms.includes('settings.pricing'), commission: perms.includes('settings.commission') } }, error: null };
+  }
+  if (name === 'admin_pricing_history') {
+    const page = Math.max(1, Number(args.p_page) || 1);
+    const hist = [...db.pricing_config_history].sort((a, b) => b.version - a.version);
+    return { data: { rows: hist.slice((page - 1) * 20, page * 20).map((h) => {
+      const prev = db.pricing_config_history.filter((x) => x.version < h.version).sort((a, b) => b.version - a.version)[0];
+      return { version: h.version, changed_at: h.changed_at, reason: h.reason ?? null, restored_from: h.restored_from ?? null,
+        changed_by_name: firstName(profileOf(h.changed_by)?.full_name), is_live: h.version === c.version,
+        changes: prev ? priceDiff(prev.settings, h.settings) : {}, differs_from_live: priceDiff(c, { ...c, ...h.settings }) };
+    }), total: hist.length, page, per_page: 20 }, error: null };
+  }
+  // admin_update_pricing / admin_restore_pricing
+  let changes: Row = args.changes ?? {};
+  if (name === 'admin_restore_pricing') {
+    const h = db.pricing_config_history.find((x) => x.version === Number(args.p_version));
+    if (!h) return err('Version not found');
+    changes = {};
+    for (const k of Object.keys(h.settings)) if (!PRICE_SKIP.includes(k) && JSON.stringify(h.settings[k]) !== JSON.stringify(c[k])) changes[k] = h.settings[k];
+    if (!Object.keys(changes).length) return err(`The live settings already match version ${args.p_version}`);
+  }
+  if (!Object.keys(changes).length) return err('Nothing to change');
+  for (const k of Object.keys(changes)) if (PRICE_SKIP.includes(k) || !(k in DEFAULT_PRICING)) return err(`Unknown setting: ${k}`);
+  const why = String(args.reason ?? '').trim();
+  if (why.length < 10) return err('Write a reason of at least 10 characters');
+  if (why.length > 300) return err('Keep the reason under 300 characters');
+  if (Number(args.expected_version) !== c.version) return err('Someone else changed the settings a moment ago. Reload to see their change, then try again.');
+  const merged = { ...c, ...changes };
+  const problems = validatePricingConfig(merged as PricingConfig);
+  if (Number(merged.min_fare) < 15) problems.push('Short-trip minimum must be at least N$15');
+  if (problems.length) return err(problems.join('. '));
+  const d = priceDiff(c, merged);
+  if (!Object.keys(d).length) return err('Nothing changed');
+  Object.assign(c, changes, { version: c.version + 1, updated_at: new Date().toISOString(), updated_by: me });
+  db.pricing_config_history.push({ id: db.pricing_config_history.length + 1, version: c.version, settings: { ...c }, changed_by: me,
+    changed_at: c.updated_at, reason: why, restored_from: name === 'admin_restore_pricing' ? Number(args.p_version) : null });
+  emit('pricing_config', 'UPDATE', c);
+  return { data: { version: c.version, changes: d }, error: null };
+}
+
 // ---------- Payments & Finance (018_admin_finance.sql), mirrored for the preview. Sample data only. ----------
 function adminFinance(name: string, args: Row) {
   const t = (x: string | null | undefined) => (x ? new Date(x).getTime() : NaN);
@@ -959,7 +1010,7 @@ function adminFinance(name: string, args: Row) {
 const OWNER_PERMISSIONS = [
   'overview.view', 'live.view', 'rides.view', 'rides.cancel', 'people.view', 'drivers.review', 'drivers.suspend', 'users.block',
   'reveal.driver_docs', 'reveal.contact', 'safety.view', 'safety.manage', 'finance.view', 'finance.mark_paid', 'analytics.view',
-  'notifications.send', 'settings.pricing', 'settings.commission', 'admins.manage', 'audit.view', 'classic.use',
+  'notifications.send', 'settings.pricing', 'settings.commission', 'admins.manage', 'audit.view',
 ];
 
 // ---------- Admin Overview (012_admin_overview.sql), mirrored for the preview. Sample data only. ----------
@@ -1021,6 +1072,7 @@ function adminRpc(name: string, args: Row) {
   if (['admin_rides_list', 'admin_ride_detail', 'admin_cancel_ride', 'admin_reveal_ride_contact'].includes(name)) return adminRides(name, args);
   if (['admin_passengers_list', 'admin_passenger_detail', 'admin_set_blocked', 'admin_reveal_passenger_phone'].includes(name)) return adminPassengers(name, args);
   if (['admin_finance_summary', 'admin_finance_trips', 'admin_driver_statements', 'admin_finance_export'].includes(name)) return adminFinance(name, args);
+  if (['admin_settings', 'admin_update_pricing', 'admin_pricing_history', 'admin_restore_pricing'].includes(name)) return adminSettings(name, args);
   if (name === 'admin_recent_activity') {
     const n = Math.min(Math.max(Number(args.p_limit) || 20, 1), 100);
     const trip = (r: Ride) => [r.pickup_area ?? 'pickup', r.dropoff_area ?? 'drop-off'].join(' to ');
@@ -1061,17 +1113,6 @@ function adminRpc(name: string, args: Row) {
           since: r.status === 'in_progress' ? rr(r).started_at ?? rr(r).accepted_at ?? r.created_at : rr(r).accepted_at ?? r.created_at }))
         .sort((a, b) => t(a.since) - t(b.since)),
       as_of: new Date().toISOString(),
-    }, error: null };
-  }
-  if (name === 'admin_watch_list') {
-    return { data: {
-      low_drivers: db.profiles.filter((p) => p.role === 'driver' && (p.rating_count ?? 0) >= 3 && Number(p.rating_avg) < 3.5)
-        .map((p) => ({ id: p.id, full_name: p.full_name, rating_avg: p.rating_avg, rating_count: p.rating_count })),
-      unpaid: db.rides.filter((r) => r.status === 'completed' && !r.paid).slice(0, 50)
-        .map((r) => ({ id: r.id, code: r.code, fare: r.fare ?? null, completed_at: r.completed_at ?? null,
-          rider_name: firstName(profileOf(r.rider_id)?.full_name), driver_name: firstName(profileOf(r.driver_id)?.full_name) })),
-      open_requests: db.rides.filter((r) => r.status === 'requested').length,
-      online_drivers: db.drivers.filter((x) => x.status === 'approved' && x.is_online).length,
     }, error: null };
   }
   if (name === 'admin_live_map') {

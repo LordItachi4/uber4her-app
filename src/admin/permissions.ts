@@ -8,7 +8,7 @@ export type Permission =
   | 'overview.view' | 'live.view' | 'rides.view' | 'rides.cancel' | 'people.view' | 'drivers.review' | 'drivers.suspend'
   | 'users.block' | 'reveal.driver_docs' | 'reveal.contact' | 'safety.view' | 'safety.manage' | 'finance.view'
   | 'finance.mark_paid' | 'analytics.view' | 'notifications.send' | 'settings.pricing' | 'settings.commission'
-  | 'admins.manage' | 'audit.view' | 'classic.use';
+  | 'admins.manage' | 'audit.view';
 
 export const ROLE_LABEL: Record<AdminRole, string> = {
   owner: 'Owner',
@@ -43,10 +43,8 @@ export const NAV: NavItem[] = [
   { key: 'safety', label: 'Safety & Incidents', group: 'Safety', icon: 'safety', needs: ['safety.view'], built: true, task: 'A4' },
   { key: 'analytics', label: 'Analytics & Reports', group: 'Insights', icon: 'analytics', needs: ['analytics.view'], built: false, task: 'A12' },
   { key: 'notifications', label: 'Notifications', group: 'Platform', icon: 'notifications', needs: ['notifications.send'], built: false, task: 'A11' },
-  { key: 'settings', label: 'System Settings', group: 'Platform', icon: 'settings', needs: ['settings.pricing', 'settings.commission'], built: false, task: 'A9' },
+  { key: 'settings', label: 'System Settings', group: 'Platform', icon: 'settings', needs: ['settings.pricing', 'settings.commission'], built: true, task: 'A9' },
   { key: 'admins', label: 'Admin Users & Permissions', group: 'Platform', icon: 'admins', needs: ['admins.manage'], built: false, task: 'A10' },
-  // Today's admin tools, kept working until the pages above replace them.
-  { key: 'classic', label: 'Current admin tools', group: 'Until replaced', icon: 'tools', needs: ['classic.use'], built: true },
 ];
 
 export function can(perms: readonly string[] | undefined, needs: Permission[]) {

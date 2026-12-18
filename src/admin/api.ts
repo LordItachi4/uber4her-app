@@ -2,6 +2,8 @@
 // These run with the signed-in admin's own session (public anon key + her token). Never a service-role key.
 import { supabase } from '../lib/supabase';
 import type { AdminRole, Permission } from './permissions';
+import type { PricingConfig } from '../pricing/engine';
+import { normalize } from '../pricing/useQuote';
 
 export type WhoAmI = {
   is_admin_account: boolean; // active admin member (MFA not needed for this answer)
@@ -86,7 +88,7 @@ export async function liveMap(): Promise<LiveMapData> {
 
 // ---------- Drivers (Task A3, supabase/migrations/013_admin_drivers.sql) ----------
 
-export type DriverTab = 'pending' | 'approved' | 'suspended' | 'online';
+export type DriverTab = 'pending' | 'approved' | 'suspended' | 'online' | 'low'; // low: 019, approved and rated below 3.5 (3+ ratings)
 export type DriverStatus = 'pending' | 'approved' | 'suspended';
 
 export type DriverRow = {
@@ -519,21 +521,6 @@ export async function liveBoard(): Promise<LiveBoard> {
   return data as LiveBoard;
 }
 
-// ---------- Classic screen (017_admin_live.sql). Since A8 it shows only low-rated drivers and Pricing ----------
-
-export type WatchList = {
-  low_drivers: { id: string; full_name: string; rating_avg: number; rating_count: number }[] | null; // null without people.view
-  unpaid: { id: string; code: string; fare: number | null; completed_at: string | null; rider_name: string | null; driver_name: string | null }[] | null; // null without finance.view
-  open_requests: number;
-  online_drivers: number;
-};
-
-export async function watchList(): Promise<WatchList> {
-  const { data, error } = await supabase.rpc('admin_watch_list');
-  if (error) throw error;
-  return data as WatchList;
-}
-
 // ---------- Payments & Finance (Task A8, supabase/migrations/018_admin_finance.sql) ----------
 // The platform does not collect money yet: riders pay drivers directly. "Trip value" is what riders paid drivers,
 // "commission owed" is what drivers owe the platform. Only completed trips with an agreed fare count.
@@ -644,4 +631,53 @@ export async function financeExport(from: Date, to: Date): Promise<FinanceExport
 export async function markPaid(rideId: string, note: string): Promise<void> {
   const { error } = await supabase.rpc('admin_mark_paid', { ride: rideId, note });
   if (error) throw error;
+}
+
+// ---------- System Settings (Task A9, supabase/migrations/019_admin_settings.sql) ----------
+// Prices change only through admin_update_pricing / admin_restore_pricing: the database checks the role per field
+// (commission_pct needs settings.commission, the rest settings.pricing), the reason, the version and every value.
+
+export type SettingsData = {
+  config: PricingConfig & { updated_at: string };
+  updated_by_name: string | null;
+  market: { open_requests: number; online_drivers: number };
+  can_edit: { pricing: boolean; commission: boolean };
+};
+export type FieldChange = { from: unknown; to: unknown };
+export type PricingVersion = {
+  version: number;
+  changed_at: string;
+  changed_by_name: string | null;
+  reason: string | null;
+  restored_from: number | null;
+  is_live: boolean;
+  changes: Record<string, FieldChange>; // compared with the version before it
+  differs_from_live: Record<string, FieldChange>; // what a restore would change now
+};
+export type PricingHistory = { rows: PricingVersion[]; total: number; page: number; per_page: number };
+
+export async function settings(): Promise<SettingsData> {
+  const { data, error } = await supabase.rpc('admin_settings');
+  if (error) throw error;
+  const d = data as SettingsData;
+  return { ...d, config: { ...normalize(d.config as unknown as Record<string, unknown>), updated_at: d.config.updated_at } };
+}
+
+/** changes: only the fields that change. expectedVersion: the version the page showed (stale saves are refused). */
+export async function updatePricing(changes: Partial<PricingConfig>, reason: string, expectedVersion: number): Promise<{ version: number }> {
+  const { data, error } = await supabase.rpc('admin_update_pricing', { changes, reason, expected_version: expectedVersion });
+  if (error) throw error;
+  return data as { version: number };
+}
+
+export async function pricingHistory(page: number): Promise<PricingHistory> {
+  const { data, error } = await supabase.rpc('admin_pricing_history', { p_page: page });
+  if (error) throw error;
+  return data as PricingHistory;
+}
+
+export async function restorePricing(version: number, reason: string, expectedVersion: number): Promise<{ version: number }> {
+  const { data, error } = await supabase.rpc('admin_restore_pricing', { p_version: version, reason, expected_version: expectedVersion });
+  if (error) throw error;
+  return data as { version: number };
 }
