@@ -12,6 +12,7 @@ type Row = Record<string, any>;
 type Tables = {
   profiles: Profile[]; drivers: Driver[]; rides: Ride[]; ride_offers: RideOffer[]; ratings: Rating[]; incidents: Row[]; push_tokens: Row[];
   pricing_config: Row[]; pricing_config_history: Row[]; fare_quotes: Row[]; negotiation_events: NegotiationEvent[]; fare_change_requests: FareChangeRequest[];
+  emergency_contacts: Row[]; trip_shares: Row[];
 };
 type Listener = { table: string; event: string; col?: string; val?: string; cb: (p: { eventType: string; new: Row }) => void };
 
@@ -147,6 +148,9 @@ const db: Tables = {
       created_at: ago(60 * 25), updated_at: ago(60 * 22) },
   ],
   push_tokens: [],
+  // Task D2: Maria has one sample emergency contact (made-up name and number); share links start empty.
+  emergency_contacts: [{ id: 'ec-1', owner_id: IDS.maria, name: 'Ester', phone: '+264 81 000 0099', relationship: 'sister', created_at: ago(60 * 24 * 30) }],
+  trip_shares: [],
   pricing_config: [{ id: 1, ...nowCfg(), updated_at: ago(60 * 24 * 3), updated_by: null }],
   pricing_config_history: [{ id: 1, version: 1, settings: { ...nowCfg() }, changed_by: null, changed_at: ago(60 * 24 * 3) }],
   fare_quotes: [],
@@ -271,7 +275,10 @@ function passengersOk(p: Passenger[]) {
 function visible(table: keyof Tables): Row[] {
   const role = profileOf(me)?.role;
   // Since 017 admins read rides, profiles, drivers and offers only through the admin functions, like anyone else here.
-  if (role === 'admin' && !['rides', 'profiles', 'drivers', 'ride_offers'].includes(table)) return db[table] as Row[];
+  if (role === 'admin' && !['rides', 'profiles', 'drivers', 'ride_offers', 'emergency_contacts', 'trip_shares'].includes(table)) return db[table] as Row[];
+  // 023_safety.sql: contacts are private to their owner; share links are read only through functions.
+  if (table === 'emergency_contacts') return db.emergency_contacts.filter((c) => c.owner_id === me);
+  if (table === 'trip_shares') return [];
   if (table === 'rides')
     return db.rides.filter((r) => r.rider_id === me || r.driver_id === me); // same as 010_privacy.sql
   const offeredToMe = (driverId: string) =>
@@ -300,7 +307,7 @@ class Query implements PromiseLike<any> {
   private filters: ((r: Row) => boolean)[] = [];
   private sort?: { col: string; asc: boolean };
   private max?: number;
-  private mode: 'select' | 'insert' | 'update' = 'select';
+  private mode: 'select' | 'insert' | 'update' | 'delete' = 'select';
   private payload: Row | Row[] = {};
   private one: 'single' | 'maybe' | null = null;
   constructor(private table: keyof Tables) {}
@@ -315,6 +322,7 @@ class Query implements PromiseLike<any> {
   maybeSingle() { this.one = 'maybe'; return this; }
   insert(p: Row | Row[]) { this.mode = 'insert'; this.payload = p; return this; }
   update(p: Row) { this.mode = 'update'; this.payload = p; return this; }
+  delete() { this.mode = 'delete'; return this; }
 
   then<A, B>(ok?: ((v: any) => A | PromiseLike<A>) | null, bad?: ((e: any) => B | PromiseLike<B>) | null) {
     return Promise.resolve(this.run()).then(ok, bad);
@@ -364,6 +372,13 @@ class Query implements PromiseLike<any> {
           return err('new row violates row-level security policy for table "ride_offers"');
         } else if (t === 'push_tokens') {
           r.user_id = me;
+        } else if (t === 'emergency_contacts') {
+          const bad = contactProblem(r);
+          if (bad) return err(bad);
+          if (db.emergency_contacts.filter((c) => c.owner_id === me).length >= 3) return err('You can save up to 3 emergency contacts');
+          Object.assign(r, { id: uid(), owner_id: me, created_at: new Date().toISOString() });
+        } else if (t === 'trip_shares') {
+          return err('new row violates row-level security policy for table "trip_shares"');
         } else if (t === 'incidents') {
           const now = new Date().toISOString();
           Object.assign(r, { id: uid(), resolved: false, status: 'open', assigned_to: null, outcome: null, closed_at: null,
@@ -376,6 +391,12 @@ class Query implements PromiseLike<any> {
     }
 
     let rows = visible(t).filter((r) => this.filters.every((f) => f(r)));
+    if (this.mode === 'delete') {
+      // Only emergency contacts can be deleted from the app (023_safety.sql); everything else has no delete rule.
+      if (t !== 'emergency_contacts') return { data: [], error: null };
+      db.emergency_contacts = db.emergency_contacts.filter((c) => !rows.includes(c));
+      return { data: null, error: null };
+    }
     if (this.mode === 'update') {
       const isAdmin = profileOf(me)?.role === 'admin';
       for (const r of rows) {
@@ -410,6 +431,11 @@ class Query implements PromiseLike<any> {
           return err('Prices change only through System Settings');
         } else if (t === 'rides') {
           return err('Rides change only through ride actions');
+        } else if (t === 'emergency_contacts') {
+          if (r.owner_id !== me) continue;
+          const bad = contactProblem({ ...r, ...patch });
+          if (bad) return err(bad);
+          delete patch.owner_id;
         } else if (t !== 'incidents' && t !== 'push_tokens') {
           return err('Not allowed');
         }
@@ -632,7 +658,7 @@ function adminDrivers(name: string, args: Row) {
 }
 
 // ---------- Admin Safety & Incidents (014_admin_safety.sql), mirrored for the preview. Sample data only. ----------
-const demoNotes: { incident_id: string; kind: 'note' | 'status' | 'assign'; body: string; by: string; at: string }[] = [
+const demoNotes: { incident_id: string; kind: 'note' | 'status' | 'assign' | 'reporter'; body: string; by: string; at: string }[] = [
   { incident_id: 'i-rep1', kind: 'assign', body: 'Admin took this on', by: 'Admin', at: ago(60 * 19) },
   { incident_id: 'i-rep1', kind: 'note', body: 'Anna says the driver took a longer route than the app showed. Asked Maria for her side.', by: 'Admin', at: ago(60 * 18) },
   { incident_id: 'i-rep2', kind: 'assign', body: 'Admin took this on', by: 'Admin', at: ago(60 * 24) },
@@ -1500,7 +1526,108 @@ function adminRpc(name: string, args: Row) {
   return err(`Unknown admin function ${name}`);
 }
 
+// ---------- Task D2: safety (mirrors 023_safety.sql) ----------
+function contactProblem(r: Row) {
+  const name = String(r.name ?? '').trim();
+  if (name.length < 1 || name.length > 60) return 'new row for relation "emergency_contacts" violates check constraint "emergency_contacts_name_check"';
+  if (!/^\+?[0-9][0-9 ]{6,18}[0-9]$/.test(String(r.phone ?? ''))) return 'new row for relation "emergency_contacts" violates check constraint "emergency_contacts_phone_check"';
+  if (r.relationship != null && String(r.relationship).length > 40) return 'Relationship is too long';
+  return null;
+}
+const ACTIVE_RIDE = ['accepted', 'arrived', 'in_progress'];
+function myRideRole(rideId: string | null) {
+  const r = db.rides.find((x) => x.id === rideId);
+  return !r ? null : r.rider_id === me ? 'rider' : r.driver_id === me ? 'driver' : null;
+}
+// For screenshots of the failure screen: set globalThis.__demoFail = ['raise_sos'] in the browser.
+const failing = (name: string) => ((globalThis as { __demoFail?: string[] }).__demoFail ?? []).includes(name);
+const randomHex = (n: number) => Array.from({ length: n }, () => Math.floor(Math.random() * 16).toString(16)).join('');
+function safetyRpc(name: string, args: Row): { data: unknown; error: { message: string } | null } | null {
+  if (!['raise_sos', 'sos_update', 'report_incident', 'create_trip_share', 'revoke_trip_share', 'my_trip_shares', 'trip_share_view'].includes(name)) return null;
+  if (failing(name)) return err('Failed to fetch');
+  if (name === 'trip_share_view') {
+    // Works without signing in.
+    const s = db.trip_shares.find((x) => x.token === args.p_token && !x.revoked_at && new Date(x.expires_at).getTime() > Date.now());
+    const r = s && db.rides.find((x) => x.id === s.ride_id);
+    if (!r) return { data: [], error: null };
+    const d = db.drivers.find((x) => x.id === r.driver_id);
+    const on = ACTIVE_RIDE.includes(r.status);
+    return { data: [{ status: r.status, ended: !on, driver_first_name: firstName(profileOf(r.driver_id)?.full_name),
+      car: d ? `${d.car_colour} ${d.car_make}` : null, plate: d?.plate ?? null, pickup_area: r.pickup_area, dropoff_area: r.dropoff_area,
+      lat: on ? d?.lat ?? null : null, lng: on ? d?.lng ?? null : null, location_at: on ? d?.location_at ?? null : null,
+      updated_at: new Date().toISOString() }], error: null };
+  }
+  if (!me) return err('Please sign in again');
+  const now = new Date().toISOString();
+  if (name === 'raise_sos') {
+    const rideId = args.p_ride ?? null;
+    if (rideId && !myRideRole(rideId)) return err('Not your ride');
+    const ok = Number.isFinite(args.p_lat) && Number.isFinite(args.p_lng) && Math.abs(args.p_lat) <= 90 && Math.abs(args.p_lng) <= 180;
+    const recent = db.incidents.find((i) => i.reporter_id === me && i.kind === 'sos' && i.status !== 'closed' && (i.ride_id ?? null) === rideId
+      && Date.now() - new Date(i.created_at).getTime() < 60000);
+    if (recent) {
+      if (ok && recent.lat == null) Object.assign(recent, { lat: args.p_lat, lng: args.p_lng });
+      recent.updated_at = now;
+      return { data: { id: recent.id, created_at: recent.created_at, repeat: true }, error: null };
+    }
+    const r = db.rides.find((x) => x.id === rideId);
+    const i = { id: uid(), ride_id: rideId, reporter_id: me, kind: 'sos', category: null,
+      description: r ? `SOS from the ${myRideRole(rideId)} during ride ${r.code}` : 'SOS',
+      lat: ok ? args.p_lat : null, lng: ok ? args.p_lng : null, location_accuracy: args.p_accuracy ?? null,
+      resolved: false, status: 'open', assigned_to: null, outcome: null, closed_at: null, created_at: now, updated_at: now };
+    db.incidents.push(i);
+    emit('incidents', 'INSERT', i);
+    return { data: { id: i.id, created_at: now, repeat: false }, error: null };
+  }
+  if (name === 'sos_update') {
+    const i = db.incidents.find((x) => x.id === args.p_incident && x.reporter_id === me && x.kind === 'sos');
+    if (!i) return err('SOS not found');
+    if (i.status === 'closed') return err('The team has already closed this case');
+    const msg = String(args.p_message ?? '').trim();
+    if (msg.length < 1 || msg.length > 300) return err('Write a message of up to 300 characters');
+    if (demoNotes.filter((n) => n.incident_id === i.id && n.kind === 'reporter').length >= 10) return err('Too many messages on this case. Call the police if you need help.');
+    demoNotes.push({ incident_id: i.id, kind: 'reporter', body: msg, by: firstName(profileOf(me)?.full_name) ?? 'Reporter', at: now });
+    i.updated_at = now;
+    return { data: { id: i.id }, error: null };
+  }
+  if (name === 'report_incident') {
+    const cats = ['rider_behaviour', 'driver_behaviour', 'unsafe_place', 'harassment', 'vehicle_damage', 'payment', 'other'];
+    if (!cats.includes(args.p_category)) return err('Choose what the report is about');
+    const d = String(args.p_details ?? '').trim();
+    if (d.length < 10 || d.length > 1000) return err('Describe what happened in 10 to 1000 characters');
+    if (args.p_ride && !myRideRole(args.p_ride)) return err('Not your ride');
+    if (db.incidents.filter((x) => x.reporter_id === me && x.kind === 'report' && Date.now() - new Date(x.created_at).getTime() < 3600e3).length >= 5)
+      return err('You have sent 5 reports in the last hour. Please wait, or call the police in an emergency.');
+    const i = { id: uid(), ride_id: args.p_ride ?? null, reporter_id: me, kind: 'report', category: args.p_category, description: d, lat: null, lng: null,
+      resolved: false, status: 'open', assigned_to: null, outcome: null, closed_at: null, created_at: now, updated_at: now };
+    db.incidents.push(i);
+    emit('incidents', 'INSERT', i);
+    return { data: { id: i.id, created_at: now }, error: null };
+  }
+  if (name === 'create_trip_share') {
+    if (!myRideRole(args.p_ride)) return err('Not your ride');
+    const r = db.rides.find((x) => x.id === args.p_ride)!;
+    if (!ACTIVE_RIDE.includes(r.status)) return err('You can share a trip once a driver is on the way');
+    if (db.trip_shares.filter((x) => x.ride_id === r.id && x.created_by === me).length >= 5) return err('You have made 5 links for this trip. Send one you already made.');
+    // The real server stores only a hash of the token; the demo keeps it in memory.
+    const s = { id: uid(), ride_id: r.id, created_by: me, token: randomHex(64), created_at: now, expires_at: new Date(Date.now() + 12 * 3600e3).toISOString(), revoked_at: null };
+    db.trip_shares.push(s);
+    return { data: { id: s.id, token: s.token, expires_at: s.expires_at }, error: null };
+  }
+  if (name === 'revoke_trip_share') {
+    const s = db.trip_shares.find((x) => x.id === args.p_share && x.created_by === me && !x.revoked_at);
+    if (!s) return err('Link not found');
+    s.revoked_at = now;
+    return { data: { id: s.id, revoked_at: now }, error: null };
+  }
+  // my_trip_shares
+  return { data: db.trip_shares.filter((x) => x.ride_id === args.p_ride && x.created_by === me)
+    .map(({ id, created_at, expires_at, revoked_at }) => ({ id, created_at, expires_at, revoked_at })).reverse(), error: null };
+}
+
 function rpc(name: string, args: Row) {
+  const safety = safetyRpc(name, args);
+  if (safety) return safety;
   const safe = privacyRpc(name, args);
   if (safe) return safe;
   if (name === 'admin_whoami') {

@@ -79,6 +79,7 @@ if (isPublic) {
     'finance', 'safety', 'analytics', 'notifications', 'settings', 'admins'].map((k) => `admin/${k}`)];
   // The same for the driver section's screens (Task D1).
   const driverPaths = ['driver', 'driver/apply', 'driver/status', ...['trips', 'earnings', 'insights', 'account'].map((k) => `driver/${k}`)];
+  driverPaths.push('driver/safety', 'driver/contacts', 'driver/report', 'share'); // Task D2
   for (const p of [...adminPaths, ...driverPaths]) {
     mkdirSync(join(outDir, p), { recursive: true });
     writeFileSync(join(outDir, p, 'index.html'), html);

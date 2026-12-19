@@ -1,12 +1,12 @@
 // The current ride, filling Home while she has one. Same steps and server calls as before D1:
 // advance_ride (arrived, in_progress, completed) and cancel_ride with the two listed reasons.
-// The PIN check (D5) and the new SOS (D2) are later steps; SOS here is today's version, unchanged.
+// SOS and Share use the D2 safety flow (raise_sos, create_trip_share). The PIN check is D5.
 import { Text, View } from 'react-native';
 import { RatingBadge } from '../../components/Stars';
 import { openLink, showDialog } from '../../lib/dialog';
 import { money } from '../../lib/fares';
 import { mapsLink } from '../../lib/location';
-import { sos } from '../../lib/safety';
+import { loadContacts, raiseSos, shareTripLink } from '../../lib/safety';
 import { supabase } from '../../lib/supabase';
 import { PASSENGER_LABEL, PAYMENT_LABEL, type Profile, type Ride } from '../../lib/types';
 import { dc, radius, space, type } from '../theme';
@@ -107,9 +107,19 @@ export function TripCard({ ride, rider, me, busy, act }: {
 
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: space.l }}>
           <Icon name="shield-alert" color={dc.danger} size={18} />
-          <Text style={{ color: dc.grey, fontSize: type.small, flex: 1 }}>SOS logs an alert for the team and offers to call the police.</Text>
+          <Text style={{ color: dc.grey, fontSize: type.small, flex: 1 }}>SOS alerts the safety team with your location, then offers the police.</Text>
         </View>
-        <BigButton title="SOS – I need help" kind="danger" icon="alert-octagon" onPress={() => sos(ride, me.id)} />
+        <BigButton title="SOS – I need help" kind="danger" icon="alert-octagon" onPress={() => raiseSos(ride)} />
+        <BigButton
+          title="Share trip"
+          kind="secondary"
+          size="normal"
+          icon="share-variant"
+          onPress={async () => {
+            const contacts = await loadContacts();
+            shareTripLink(ride, `I'm driving a ride (booking ${ride.code}) from ${ride.pickup_area ?? ride.pickup_text} to ${ride.dropoff_area ?? ride.dropoff_text}.`, contacts.map((c) => c.phone));
+          }}
+        />
       </View>
     </View>
   );

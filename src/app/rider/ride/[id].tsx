@@ -4,7 +4,6 @@ import { Text, View } from 'react-native';
 import { LiveMap, type MapPin } from '../../../components/LiveMap';
 import { Button, Card, colors, FareStepper, Note, Row, s, Screen } from '../../../components/ui';
 import { RateBox, RatingBadge } from '../../../components/Stars';
-import { ADMIN_WHATSAPP } from '../../../lib/config';
 import { money } from '../../../lib/fares';
 import { FareBreakdown } from '../../../components/FareBreakdown';
 import { DriverPhoto } from '../../../components/DriverPhoto';
@@ -13,7 +12,8 @@ import { rankOffers, validatePassengerOffer } from '../../../pricing/negotiation
 import { usePricingConfig } from '../../../pricing/useQuote';
 import { openLink, showDialog } from '../../../lib/dialog';
 import { useAuth } from '../../../lib/auth';
-import { shareTrip, sos, tripText } from '../../../lib/safety';
+import { loadContacts, raiseSos, shareTripLink, tripText } from '../../../lib/safety';
+import { ReportForm } from '../../../driver/components/ReportForm';
 import { errorText, supabase } from '../../../lib/supabase';
 import { PASSENGER_LABEL, PAYMENT_LABEL, STATUS_LABEL, type OfferCard, type Rating, type Ride, type RideDriver } from '../../../lib/types';
 
@@ -30,6 +30,7 @@ export default function RideScreen() {
   const [newOffer, setNewOffer] = useState('');
   const [offerBusy, setOfferBusy] = useState<string | null>(null);
   const [myRating, setMyRating] = useState<Rating | null | undefined>(undefined);
+  const [reporting, setReporting] = useState(false);
   const pricing = usePricingConfig();
 
   const rideDone = ride?.status === 'completed';
@@ -294,14 +295,11 @@ export default function RideScreen() {
             />
           )}
           <Text style={s.hint}>Low ratings are reviewed by the team.</Text>
-          <Button
-            title="Report a problem"
-            kind="secondary"
-            onPress={async () => {
-              await supabase.from('incidents').insert({ ride_id: ride.id, reporter_id: profile!.id, kind: 'report', description: `Problem reported after ride ${ride.code}` });
-              openLink(`https://wa.me/${ADMIN_WHATSAPP}?text=${encodeURIComponent(`Problem with ride ${ride.code}: `)}`, `WhatsApp support: +${ADMIN_WHATSAPP}`);
-            }}
-          />
+          {reporting ? (
+            <ReportForm rideId={ride.id} rideCode={ride.code} as="rider" />
+          ) : (
+            <Button title="Report a problem" kind="secondary" onPress={() => setReporting(true)} />
+          )}
         </Card>
       )}
 
@@ -325,9 +323,14 @@ export default function RideScreen() {
           <Button
             title={ride.trusted_contact_name ? `Share trip with ${ride.trusted_contact_name}` : 'Share trip details'}
             kind="secondary"
-            onPress={() => shareTrip(tripText(ride, driver), ride.trusted_contact_phone)}
+            onPress={async () => {
+              // Trusted contact on the booking first, then her saved emergency contacts (Task D2).
+              const saved = (await loadContacts()).map((c) => c.phone);
+              const phones = ride.trusted_contact_phone ? [ride.trusted_contact_phone, ...saved.filter((p) => p !== ride.trusted_contact_phone)] : saved;
+              shareTripLink(ride, tripText(ride, driver), phones);
+            }}
           />
-          <Button title="SOS – I need help" kind="danger" onPress={() => sos(ride, profile!.id)} />
+          <Button title="SOS – I need help" kind="danger" onPress={() => raiseSos(ride)} />
         </>
       )}
       {canCancel && <Button title="Cancel ride" kind="secondary" onPress={cancel} busy={busy} />}
