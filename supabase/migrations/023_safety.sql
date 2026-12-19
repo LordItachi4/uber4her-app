@@ -74,7 +74,7 @@ alter table public.safety_events enable row level security;
 
 -- Only an account, ride or incident being deleted may touch a row: it clears that link and nothing else.
 create or replace function public.safety_events_append_only() returns trigger
-language plpgsql as $$
+language plpgsql set search_path = public as $$
 begin
   if tg_op = 'UPDATE'
      and (new.id, new.role, new.event, new.details, new.created_at) is not distinct from (old.id, old.role, old.event, old.details, old.created_at)
