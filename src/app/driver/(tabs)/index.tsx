@@ -1,22 +1,25 @@
 // Home: online switch, today, messages, then either her current ride or the open requests near her.
-// Every action uses the same server calls as before D1. The map and nearby demand arrive in step D3.
+// Going online and offline use driver_go_online / driver_go_offline (D3); a refusal shows the check list.
+// While online, a small map shows her own position. Nearby demand areas arrive with Insights (D8).
 import { useState } from 'react';
 import { Text, View } from 'react-native';
 import { DriverPhoto } from '../../../components/DriverPhoto';
+import { LiveMap } from '../../../components/LiveMap';
+import { GoOnlineSheet } from '../../../driver/components/GoOnlineSheet';
 import { MessagesCard } from '../../../components/MessagesCard';
 import { FareChangeBox, NegotiationHistory } from '../../../components/Negotiation';
 import { FinishUp } from '../../../driver/components/FinishUp';
 import { RequestCard } from '../../../driver/components/RequestCard';
 import { TripCard } from '../../../driver/components/TripCard';
 import { expiringSoon, useDriver } from '../../../driver/hooks/useDriver';
-import { useAct, useDriverWork } from '../../../driver/hooks/useDriverWork';
+import { useAct, useDriverWork, type GoOnlineResult } from '../../../driver/hooks/useDriverWork';
 import { todayTotals } from '../../../driver/earnings';
 import { dc, space, type } from '../../../driver/theme';
 import { BigButton } from '../../../driver/ui/BigButton';
 import { DriverScreen } from '../../../driver/ui/DriverScreen';
 import { Heading, Hint, Notice, Section } from '../../../driver/ui/Section';
 import { StatTile } from '../../../driver/ui/StatTile';
-import { ComingLater, EmptyState } from '../../../driver/ui/States';
+import { EmptyState } from '../../../driver/ui/States';
 import { useAuth } from '../../../lib/auth';
 import { money } from '../../../lib/fares';
 import { usePricingConfig } from '../../../pricing/useQuote';
@@ -28,6 +31,7 @@ export default function Home() {
   const pricing = usePricingConfig();
   const { busy, act } = useAct(w.load);
   const [toggling, setToggling] = useState(false);
+  const [refused, setRefused] = useState<Extract<GoOnlineResult, { online: false }> | null>(null);
   if (!driver || !profile) return null;
   const me = profile;
 
@@ -41,9 +45,14 @@ export default function Home() {
 
   async function toggle() {
     setToggling(true);
-    await w.setOnline(!driver!.is_online);
+    if (driver!.is_online) await w.goOffline();
+    else {
+      const r = await w.goOnline();
+      setRefused(r.online ? null : r);
+    }
     setToggling(false);
   }
+  const hours = (m: number | null) => (m == null ? '–' : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}`);
 
   return (
     <DriverScreen onRefresh={w.load}>
@@ -65,9 +74,10 @@ export default function Home() {
             busy={toggling}
             onPress={toggle}
             style={{ marginTop: space.l }}
-            accessibilityHint={driver.is_online ? 'Stops new ride requests' : 'Starts showing you ride requests and sharing your location'}
+            accessibilityHint={driver.is_online ? 'Stops new ride requests and wipes your shared location' : 'Checks your account and location, then shows you ride requests'}
           />
         )}
+        {w.current && <Text style={{ color: dc.onDarkMuted, fontSize: type.small, marginTop: space.s }}>You can go offline once this ride is finished or cancelled.</Text>}
         {driver.is_online && <Text style={{ color: dc.onDarkMuted, fontSize: type.small, marginTop: space.s }}>Keep the app open so riders can see where you are.</Text>}
         {/* During a trip the trip card comes straight after this, so today's totals step aside. */}
         {!w.current && (
@@ -75,11 +85,24 @@ export default function Home() {
             <View style={{ flexDirection: 'row', gap: space.s, marginTop: space.l }}>
               <StatTile tone="dark" label="Kept today" value={money(today.kept)} />
               <StatTile tone="dark" label="Trips today" value={String(today.trips)} />
+              <StatTile tone="dark" label="Online today" value={hours(w.minutesOnlineToday)} />
             </View>
-            <Text style={{ color: dc.onDarkMuted, fontSize: type.small, marginTop: space.s }}>From your completed trips. Step D7 moves this total to the server.</Text>
+            <Text style={{ color: dc.onDarkMuted, fontSize: type.small, marginTop: space.s }}>Kept and trips come from your completed trips (step D7 moves them to the server). Time online is recorded by the server.</Text>
           </>
         )}
       </Section>
+
+      {refused && !driver.is_online && (
+        <GoOnlineSheet result={refused} retrying={toggling} onRetry={toggle} onClose={() => setRefused(null)} />
+      )}
+
+      {driver.is_online && w.locationIssue ? <Notice tone="warn" icon="map-marker-alert-outline">{w.locationIssue}</Notice> : null}
+
+      {driver.is_online && !w.current && w.myPos ? (
+        <View accessibilityLabel="Map with your position">
+          <LiveMap pins={[{ id: 'me', lat: w.myPos.lat, lng: w.myPos.lng, label: 'You', color: dc.accent }]} height={180} />
+        </View>
+      ) : null}
 
       {soon.length > 0 && (
         <Notice>{soon.map((d) => d.label).join(', ')} expire{soon.length === 1 ? 's' : ''} within 30 days. Renew and update your documents in Account so you are not paused.</Notice>
@@ -121,7 +144,6 @@ export default function Home() {
           <FinishUp key={r.id} ride={r} rider={w.people[r.rider_id]} rated={w.ratedRides.has(r.id)} onDone={w.load} />
         ))}
 
-      {!w.current && <ComingLater step="D3" title="Map and nearby demand" body="A map with your position and the areas where riders are asking for rides." />}
     </DriverScreen>
   );
 }

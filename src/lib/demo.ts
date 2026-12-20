@@ -413,6 +413,16 @@ class Query implements PromiseLike<any> {
             Object.assign(patch, { status: 'pending', is_online: false, selfie_at: new Date().toISOString() });
           }
           if (!isAdmin && patch.is_online && !eligible(r.id)) return err('You can go online only once approved and with valid documents');
+          // 024: the phone cannot set itself online or write its own position; going offline directly still works.
+          const goingOffline = r.is_online && patch.is_online === false;
+          if (!isAdmin && patch.is_online && !r.is_online) return err('Please update the app to go online');
+          if (!isAdmin && !goingOffline && ['lat', 'lng', 'location_at', 'location_accuracy', 'went_online_at'].some((k) => k in patch && patch[k] !== r[k]))
+            return err('Please update the app to share your location');
+          if (r.is_online && patch.is_online === false) {
+            endSession(r.id, isAdmin ? 'team' : 'driver');
+            if (!onRide(r.id)) Object.assign(patch, { lat: null, lng: null, location_at: null, location_accuracy: null });
+            patch.went_online_at = null;
+          }
           if (isAdmin && patch.status === 'approved' && r.status !== 'approved') {
             const problems = approvalProblems({ ...r, ...patch });
             if (problems.length) return err(`Cannot approve: ${problems[0].toLowerCase()}`);
@@ -1526,6 +1536,81 @@ function adminRpc(name: string, args: Row) {
   return err(`Unknown admin function ${name}`);
 }
 
+// ---------- Task D3: going online and location (mirrors 024_driver_online.sql) ----------
+type Session = { driver_id: string; started_at: string; ended_at: string | null; end_reason: string | null };
+const sessions: Session[] = [{ driver_id: IDS.maria, started_at: ago(135), ended_at: null, end_reason: null }];
+const onRide = (id: string) => db.rides.some((r) => r.driver_id === id && ['accepted', 'arrived', 'in_progress'].includes(r.status));
+const inNamibia = (lat: unknown, lng: unknown) =>
+  typeof lat === 'number' && typeof lng === 'number' && lat >= -29.1 && lat <= -16.8 && lng >= 11.6 && lng <= 25.4;
+function endSession(id: string, why: string) {
+  for (const x of sessions) if (x.driver_id === id && !x.ended_at) Object.assign(x, { ended_at: new Date().toISOString(), end_reason: why });
+}
+function straightKm(a: { lat: number; lng: number }, b: { lat: number; lng: number }) {
+  const r = (x: number) => (x * Math.PI) / 180;
+  const h = Math.sin(r(b.lat - a.lat) / 2) ** 2 + Math.cos(r(a.lat)) * Math.cos(r(b.lat)) * Math.sin(r(b.lng - a.lng) / 2) ** 2;
+  return 2 * 6371 * Math.asin(Math.sqrt(h));
+}
+function onlineRpc(name: string, args: Row): { data: unknown; error: { message: string } | null } | null {
+  if (!['driver_go_online', 'driver_go_offline', 'driver_update_location', 'driver_online_today'].includes(name)) return null;
+  if (!me) return err('Please sign in again');
+  if (failing(name)) return err('Failed to fetch');
+  const d = db.drivers.find((x) => x.id === me) as (Driver & Row) | undefined;
+  const now = new Date().toISOString();
+  if (name === 'driver_online_today') {
+    const start = new Date(); start.setHours(0, 0, 0, 0);
+    const mins = sessions.filter((x) => x.driver_id === me).reduce((sum, x) => {
+      const a = Math.max(new Date(x.started_at).getTime(), start.getTime());
+      const b = x.ended_at ? new Date(x.ended_at).getTime() : Date.now();
+      return sum + Math.max(0, b - a) / 60000;
+    }, 0);
+    return { data: Math.round(mins), error: null };
+  }
+  if (!d) return name === 'driver_go_online'
+    ? { data: { online: false, failed: [{ check: 'approved', message: 'Apply to drive first' }] }, error: null } : err('Driver not found');
+  if (name === 'driver_go_online') {
+    const failed: { check: string; message: string }[] = [];
+    if (d.status !== 'approved') failed.push({ check: 'approved', message: d.status === 'pending' ? 'Your account is waiting for the team to check it' : 'Your account is paused. Contact the team.' });
+    if (profileOf(me)?.blocked) failed.push({ check: 'account', message: 'Your account is blocked. Contact the team.' });
+    const t = today10();
+    const fmt = (x: string) => new Date(x).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+    const docs = ([['taxi permit', d.permit_expiry], ['PrDP', d.prdp_expiry], ['roadworthy', d.roadworthy_expiry], ['insurance', d.insurance_expiry], ['driving licence', d.licence_expiry]] as const)
+      .filter(([, v]) => !v || v < t).map(([k, v]) => (v ? `${k} expired ${fmt(v)}` : `${k} date missing`));
+    if (docs.length) { const m = docs.join(', '); failed.push({ check: 'documents', message: m[0].toUpperCase() + m.slice(1) }); }
+    if (args.p_lat == null || args.p_lng == null) failed.push({ check: 'location', message: 'Your phone did not share a location' });
+    else if (!inNamibia(args.p_lat, args.p_lng)) failed.push({ check: 'location', message: 'Your location is outside Namibia' });
+    else if (args.p_accuracy != null && args.p_accuracy > 200) failed.push({ check: 'location', message: `Your location is only accurate to ${Math.round(args.p_accuracy)} m. Move to an open place and try again.` });
+    if (failed.length) return { data: { online: false, failed }, error: null };
+    if (!d.is_online) sessions.push({ driver_id: d.id, started_at: now, ended_at: null, end_reason: null });
+    Object.assign(d, { is_online: true, went_online_at: d.is_online ? d.went_online_at : now, lat: args.p_lat, lng: args.p_lng, location_at: now, location_accuracy: args.p_accuracy ?? null });
+    emit('drivers', 'UPDATE', d);
+    return { data: { online: true }, error: null };
+  }
+  if (name === 'driver_go_offline') {
+    if (onRide(d.id)) return err('Finish or cancel your current ride before going offline');
+    if (d.is_online) endSession(d.id, 'driver');
+    Object.assign(d, { is_online: false, went_online_at: null, lat: null, lng: null, location_at: null, location_accuracy: null });
+    emit('drivers', 'UPDATE', d);
+    return { data: { online: false }, error: null };
+  }
+  // driver_update_location
+  const riding = onRide(d.id);
+  if (!d.is_online && !riding) return err('You are offline. Go online to share your location.');
+  if (d.is_online && !riding && !eligible(d.id)) {
+    endSession(d.id, 'not_eligible');
+    Object.assign(d, { is_online: false, went_online_at: null, lat: null, lng: null, location_at: null });
+    emit('drivers', 'UPDATE', d);
+    return { data: { saved: false, reason: 'not_eligible', online: false }, error: null };
+  }
+  if (!inNamibia(args.p_lat, args.p_lng)) return err('This location is outside Namibia');
+  if (d.location_at && Date.now() - new Date(d.location_at).getTime() < 5000) return { data: { saved: false, reason: 'too_soon' }, error: null };
+  if (d.lat != null && d.lng != null && d.location_at) {
+    const hours = (Date.now() - new Date(d.location_at).getTime()) / 3600e3;
+    if (straightKm({ lat: d.lat, lng: d.lng }, { lat: args.p_lat, lng: args.p_lng }) > 200 * hours + 0.5) return { data: { saved: false, reason: 'jump' }, error: null };
+  }
+  Object.assign(d, { lat: args.p_lat, lng: args.p_lng, location_at: now, location_accuracy: args.p_accuracy ?? null });
+  return { data: { saved: true }, error: null };
+}
+
 // ---------- Task D2: safety (mirrors 023_safety.sql) ----------
 function contactProblem(r: Row) {
   const name = String(r.name ?? '').trim();
@@ -1628,6 +1713,8 @@ function safetyRpc(name: string, args: Row): { data: unknown; error: { message: 
 function rpc(name: string, args: Row) {
   const safety = safetyRpc(name, args);
   if (safety) return safety;
+  const online = onlineRpc(name, args);
+  if (online) return online;
   const safe = privacyRpc(name, args);
   if (safe) return safe;
   if (name === 'admin_whoami') {

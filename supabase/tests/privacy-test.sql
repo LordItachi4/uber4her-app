@@ -105,7 +105,10 @@ set request.uid = '00000000-0000-0000-0000-00000000000c';
 select status from advance_ride(:'rid', 'arrived') \gset
 select status from advance_ride(:'rid', 'in_progress') \gset
 select status from advance_ride(:'rid', 'completed') \gset
+-- She keeps driving after the trip. Fixture move: since 024 the phone saves positions only through driver_update_location.
+reset role;
 update drivers set lat = -22.40, lng = 17.20, location_at = now() where id = '00000000-0000-0000-0000-00000000000c';
+set role authenticated;
 
 set request.uid = '00000000-0000-0000-0000-00000000000b';
 select pg_temp.check((select lat is null and lng is null and phone is null and selfie_path is null and name = 'Clara'
