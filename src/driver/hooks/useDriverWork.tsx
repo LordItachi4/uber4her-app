@@ -4,12 +4,14 @@
 //
 // Server calls (same as before D1): rides (her own, RLS), open_ride_requests(), ride_offers (her own),
 // ratings (her own), ride_partners(ids), profiles (her current rider, RLS "see the other person during an
-// active ride"), drivers update of lat/lng/location_at and is_online (guarded by guard_driver_update).
+// active ride"). Since D3: driver_go_online, driver_go_offline, driver_update_location and driver_online_today
+// (024_driver_online.sql); the phone no longer writes is_online or its position itself.
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { toast } from '../../lib/alerts';
 import { showDialog } from '../../lib/dialog';
 import { money } from '../../lib/fares';
-import { watchPosition } from '../../lib/location';
+import { getFix, watchPosition, type Fix } from '../../lib/location';
+import { useDriver } from './useDriver';
 import { errorText, supabase } from '../../lib/supabase';
 import type { Driver, OpenRequest, Partner, Profile, Rating, Ride, RideOffer } from '../../lib/types';
 
@@ -23,8 +25,17 @@ type Work = {
   people: Record<string, Partner>;
   loaded: boolean;
   load: () => Promise<void>;
-  setOnline: (v: boolean) => Promise<void>;
+  goOnline: () => Promise<GoOnlineResult>;
+  goOffline: () => Promise<boolean>;
+  /** Her last position as the phone saw it, for the Home map. */
+  myPos: { lat: number; lng: number } | null;
+  /** Set when the server would not save her position, cleared on the next save. */
+  locationIssue: string | null;
+  minutesOnlineToday: number | null;
 };
+
+export type FailedCheck = { check: 'approved' | 'account' | 'documents' | 'location'; message: string };
+export type GoOnlineResult = { online: true } | { online: false; failed: FailedCheck[]; fix: Fix | null; error?: string };
 
 const Ctx = createContext<Work | null>(null);
 
@@ -96,13 +107,31 @@ export function DriverWorkProvider({ driver, me, children }: { driver: Driver; m
     return () => clearInterval(t);
   }, [driver.is_online, load]);
 
-  // Share live location while online (only while the app is open). Step D3 moves this to a server function.
+  const { reload } = useDriver();
+  const [myPos, setMyPos] = useState<{ lat: number; lng: number } | null>(
+    driver.lat != null && driver.lng != null ? { lat: driver.lat, lng: driver.lng } : null,
+  );
+  const [locationIssue, setLocationIssue] = useState<string | null>(null);
+  const [minutesOnlineToday, setMinutes] = useState<number | null>(null);
+  const sharing = driver.is_online || !!current;
+
+  // Share her position while online or on a ride (only while the app is open). The server decides what it
+  // saves: at most every 5 seconds, inside Namibia, no impossible jumps (driver_update_location).
   useEffect(() => {
-    if (!driver.is_online) return;
+    if (!sharing) return;
     let stop: (() => void) | null = null;
     let cancelled = false;
-    watchPosition(({ lat, lng }) => {
-      supabase.from('drivers').update({ lat, lng, location_at: new Date().toISOString() }).eq('id', driver.id).then();
+    watchPosition(async ({ lat, lng, accuracy }) => {
+      setMyPos({ lat, lng });
+      const { data, error } = await supabase.rpc('driver_update_location', { p_lat: lat, p_lng: lng, p_accuracy: accuracy != null ? Math.round(accuracy) : null });
+      const res = data as { saved: boolean; reason?: string } | null;
+      if (error) setLocationIssue(errorText(error));
+      else if (res?.saved) setLocationIssue(null);
+      else if (res?.reason === 'jump') setLocationIssue('Your phone reported a position too far from the last one, so it was not shared. It will retry by itself.');
+      else if (res?.reason === 'not_eligible') {
+        toast({ title: 'You are offline', body: 'A document has expired or your account was paused. Check Account.', href: '/driver/account' });
+        reload();
+      }
     }).then((fn) => {
       if (cancelled) fn();
       else stop = fn;
@@ -111,17 +140,55 @@ export function DriverWorkProvider({ driver, me, children }: { driver: Driver; m
       cancelled = true;
       stop?.();
     };
-  }, [driver.is_online, driver.id]);
+  }, [sharing, reload]);
 
-  // The database refuses this unless she is approved, not blocked and every document is valid
-  // (guard_driver_update). Step D3 replaces it with driver_go_online and clear reasons.
-  const setOnline = useCallback(async (v: boolean) => {
-    const { error } = await supabase.from('drivers').update({ is_online: v }).eq('id', driver.id);
-    if (error) showDialog('Could not change status', errorText(error));
-  }, [driver.id]);
+  // Minutes online today (driver_online_today), refreshed every minute while online.
+  const loadMinutes = useCallback(async () => {
+    const { data } = await supabase.rpc('driver_online_today');
+    if (typeof data === 'number') setMinutes(data);
+  }, []);
+  useEffect(() => {
+    loadMinutes();
+    if (!driver.is_online) return;
+    const t = setInterval(loadMinutes, 60000);
+    return () => clearInterval(t);
+  }, [driver.is_online, loadMinutes]);
+
+  // Going online: the phone finds her position first, then the server checks everything and returns every
+  // failed check at once (driver_go_online). A missing position is still sent, so she sees all the reasons.
+  const goOnline = useCallback(async (): Promise<GoOnlineResult> => {
+    const fix = await getFix();
+    const { data, error } = await supabase.rpc('driver_go_online', {
+      p_lat: fix.ok ? fix.lat : null,
+      p_lng: fix.ok ? fix.lng : null,
+      p_accuracy: fix.ok && fix.accuracy != null ? Math.round(fix.accuracy) : null,
+    });
+    if (error) return { online: false, failed: [], fix, error: errorText(error) };
+    const res = data as { online: boolean; failed?: FailedCheck[] };
+    if (res.online) {
+      if (fix.ok) setMyPos({ lat: fix.lat, lng: fix.lng });
+      setLocationIssue(null);
+      await reload();
+      loadMinutes();
+      return { online: true };
+    }
+    return { online: false, failed: res.failed ?? [], fix };
+  }, [reload, loadMinutes]);
+
+  const goOffline = useCallback(async () => {
+    const { error } = await supabase.rpc('driver_go_offline');
+    if (error) {
+      showDialog('Could not go offline', errorText(error));
+      return false;
+    }
+    setMyPos(null);
+    await reload();
+    loadMinutes();
+    return true;
+  }, [reload, loadMinutes]);
 
   return (
-    <Ctx.Provider value={{ open, current, rider, myOffers, done, ratedRides, people, loaded, load, setOnline }}>{children}</Ctx.Provider>
+    <Ctx.Provider value={{ open, current, rider, myOffers, done, ratedRides, people, loaded, load, goOnline, goOffline, myPos, locationIssue, minutesOnlineToday }}>{children}</Ctx.Provider>
   );
 }
 

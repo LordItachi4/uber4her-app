@@ -31,6 +31,8 @@ export type Driver = {
   lat: number | null;
   lng: number | null;
   location_at: string | null;
+  location_accuracy?: number | null; // metres, from the phone (024)
+  went_online_at?: string | null; // start of the current online period (024)
   min_fare?: number | null; // her own lowest fare (never below the platform minimum)
   selfie_path?: string | null; // private storage path of her selfie
   selfie_at?: string | null;
