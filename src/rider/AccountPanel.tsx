@@ -2,7 +2,7 @@
 import { router } from 'expo-router';
 import { ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Icon } from '../driver/ui/Icon';
+import { Icon } from './Icon';
 import { useAuth } from '../lib/auth';
 import { STATUS_LABEL, type Ride } from '../lib/types';
 import { rc } from './theme';

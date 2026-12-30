@@ -1,7 +1,7 @@
 // Small building blocks for the rider booking screen.
 import type { ReactNode } from 'react';
 import { ActivityIndicator, Modal, Pressable, Text, TextInput, View, type StyleProp, type TextInputProps, type TextStyle, type ViewStyle } from 'react-native';
-import { Icon, type IconName } from '../driver/ui/Icon';
+import { Icon, type IconName } from './Icon';
 import { font, PANEL, rc, shadow } from './theme';
 
 // A panel on top of the booking screen: over the map on computers, the whole screen on phones.

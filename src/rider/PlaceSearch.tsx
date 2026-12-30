@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, ScrollView, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LiveMap } from '../components/LiveMap';
-import { Icon, type IconName } from '../driver/ui/Icon';
+import { Icon, type IconName } from './Icon';
 import { MAP_CENTER } from '../lib/config';
 import { currentPosition } from '../lib/location';
 import { describePoint, searchPlaces, type Place } from '../lib/places';
@@ -13,7 +13,7 @@ import { Alert, MainButton, Overlay, T, Tap } from './ui';
 
 export function PlaceLine({ place, icon, onPress }: { place: Place; icon: IconName; onPress: () => void }) {
   return (
-    <Tap onPress={onPress} style={{ minHeight: 60, paddingHorizontal: 8 }}>
+    <Tap onPress={onPress} label={place.detail && place.detail !== 'Area' ? `${place.name}, ${place.detail}` : place.name} style={{ minHeight: 60, paddingHorizontal: 8 }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
         <Icon name={icon} size={22} color={rc.grey} />
         <View style={{ flex: 1 }}>

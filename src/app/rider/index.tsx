@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { KeyboardAvoidingView, Platform, ScrollView, TextInput, useWindowDimensions, View, type ScrollViewInstance } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { MessagesCard } from '../../components/MessagesCard';
-import { Icon } from '../../driver/ui/Icon';
+import { Icon } from '../../rider/Icon';
 import { useAuth } from '../../lib/auth';
 import { BRAND } from '../../lib/config';
 import { money } from '../../lib/fares';
@@ -162,7 +162,7 @@ export default function RiderHome() {
     }
   }
 
-  if (!fontsLoaded && !fontError) return <View style={{ flex: 1, backgroundColor: '#EFEEE8' }} />;
+  if (Platform.OS !== 'web' && !fontsLoaded && !fontError) return <View style={{ flex: 1, backgroundColor: '#EFEEE8' }} />;
 
   const first = profile?.full_name.split(' ')[0];
   const planning = !!to;
