@@ -3,8 +3,7 @@
 // active admin with MFA done (is_admin() in 011_admin_foundation.sql), whatever this code does.
 import { Redirect, router, Slot, usePathname } from 'expo-router';
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type MouseEvent } from 'react';
-import { useAuth } from '../lib/auth';
-import { supabase } from '../lib/supabase';
+import { signOutTo, switchAccount, useAuth } from '../lib/auth';
 import { sosAlerts, whoami, type SosAlert, type WhoAmI } from './api';
 import { timeAgo } from './format';
 import { useAdminQuery } from './hooks/useAdminQuery';
@@ -27,8 +26,7 @@ export function useAdmin() {
 
 /** Signs out and returns to the admin sign-in page, optionally with a message. */
 export async function adminSignOut(message?: string) {
-  await supabase.auth.signOut();
-  router.replace(message ? { pathname: '/admin/sign-in', params: { m: message } } : '/admin/sign-in');
+  await signOutTo(message ? `/admin/sign-in?m=${encodeURIComponent(message)}` : '/admin/sign-in');
 }
 
 /** Full href for an admin path, including the site's base folder (GitHub Pages serves the app under a sub-folder). */
@@ -90,6 +88,11 @@ function NoAccess() {
                 {profile?.full_name ?? session?.user.email ?? 'This account'} is not an active admin. If you should have access,
                 ask the owner to add you.
               </p>
+              {switchAccount ? (
+                <button className="adm-btn adm-btn-primary" onClick={() => switchAccount?.('/admin/sign-in')} style={{ marginBottom: 8 }}>
+                  Sign in as an admin in this tab
+                </button>
+              ) : null}
               <button className="adm-btn adm-btn-secondary" onClick={() => adminSignOut()}>Sign out</button>
             </div>
           </div>
@@ -173,6 +176,11 @@ function Shell({ me }: { me: WhoAmI }) {
                   <div style={{ padding: '6px 10px 10px', fontSize: 13, color: '#5f676e' }}>
                     Signed in with authenticator code. You are signed out after {IDLE_MINUTES} minutes without activity.
                   </div>
+                  {switchAccount ? (
+                    <button role="menuitem" className="adm-btn adm-btn-ghost" onClick={() => switchAccount?.('/')}>
+                      Use another account in this tab
+                    </button>
+                  ) : null}
                   <button role="menuitem" className="adm-btn adm-btn-ghost" onClick={() => { setUserOpen(false); setConfirmOut(true); }}>
                     <Icon name="logout" /> Sign out
                   </button>

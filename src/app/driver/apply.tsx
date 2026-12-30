@@ -9,7 +9,7 @@ import { useAuth } from '../../lib/auth';
 
 export default function Apply() {
   const { driver, reload } = useDriver();
-  const { signOut } = useAuth();
+  const { signOut, switchAccount } = useAuth();
   if (driver === undefined) return <LoadingState />;
   return (
     <DriverScreen>
@@ -23,7 +23,10 @@ export default function Apply() {
       {driver ? (
         <BigButton title="Cancel" kind="secondary" size="normal" onPress={() => (router.canGoBack() ? router.back() : router.replace('/driver'))} />
       ) : (
-        <BigButton title="Sign out" kind="secondary" size="normal" onPress={signOut} style={{ marginTop: 24 }} />
+        <>
+          {switchAccount ? <BigButton title="Use another account in this tab" kind="secondary" size="normal" onPress={switchAccount} style={{ marginTop: 24 }} /> : null}
+          <BigButton title="Sign out" kind="secondary" size="normal" onPress={signOut} style={{ marginTop: 24 }} />
+        </>
       )}
     </DriverScreen>
   );

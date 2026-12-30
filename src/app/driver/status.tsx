@@ -13,7 +13,7 @@ import { useAuth } from '../../lib/auth';
 
 export default function Status() {
   const { driver } = useDriver();
-  const { signOut } = useAuth();
+  const { signOut, switchAccount } = useAuth();
   if (driver === undefined) return <LoadingState />;
   if (driver === null) return <Redirect href="/driver/apply" />;
   if (driver.status === 'approved') return <Redirect href="/driver" />;
@@ -36,6 +36,7 @@ export default function Status() {
       {driver.admin_note ? <Notice icon="message-text-outline">Note from the team: {driver.admin_note}</Notice> : null}
       <MessagesCard />
       <BigButton title="Update my documents" kind="secondary" size="normal" icon="file-document-outline" onPress={() => router.push('/driver/apply')} />
+      {switchAccount ? <BigButton title="Use another account in this tab" kind="secondary" size="normal" onPress={switchAccount} style={{ marginTop: space.xl }} /> : null}
       <BigButton title="Sign out" kind="secondary" size="normal" onPress={signOut} style={{ marginTop: space.xl }} />
     </DriverScreen>
   );

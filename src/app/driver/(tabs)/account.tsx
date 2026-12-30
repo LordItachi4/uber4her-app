@@ -16,7 +16,7 @@ import { useAuth } from '../../../lib/auth';
 
 export default function Account() {
   const { driver } = useDriver();
-  const { profile, signOut } = useAuth();
+  const { profile, signOut, switchAccount } = useAuth();
   if (!driver || !profile) return null;
   return (
     <DriverScreen>
@@ -64,6 +64,7 @@ export default function Account() {
       </Section>
       <ComingLater step="D9" title="Payment details, notifications and security" body="Where payouts go once they exist, which alerts you get, and your password and sign-in settings." />
 
+      {switchAccount ? <BigButton title="Use another account in this tab" kind="secondary" size="normal" onPress={switchAccount} style={{ marginTop: space.l }} /> : null}
       <BigButton title="Sign out" kind="secondary" size="normal" onPress={signOut} style={{ marginTop: space.l }} />
     </DriverScreen>
   );

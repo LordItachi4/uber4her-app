@@ -25,7 +25,7 @@ import {
 const TYPES = (Object.keys(PASSENGER_LABEL) as PassengerType[]).map((t) => ({ value: t, label: PASSENGER_LABEL[t] }));
 
 export default function RiderHome() {
-  const { profile, signOut } = useAuth();
+  const { profile, signOut, switchAccount } = useAuth();
   const [rides, setRides] = useState<Ride[]>([]);
   const [from, setFrom] = useState<Place | null>(null);
   const [pickup, setPickup] = useState('');
@@ -219,7 +219,8 @@ export default function RiderHome() {
           <Text style={s.hint}>Tap a trip to see details or rate your driver.</Text>
         </Card>
       )}
-      <Button title="Sign out" kind="secondary" onPress={signOut} style={{ marginTop: 20 }} />
+      {switchAccount ? <Button title="Use another account in this tab" kind="secondary" onPress={switchAccount} style={{ marginTop: 20 }} /> : null}
+      <Button title="Sign out" kind="secondary" onPress={signOut} style={{ marginTop: switchAccount ? 8 : 20 }} />
     </Screen>
   );
 }
