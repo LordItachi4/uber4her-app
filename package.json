@@ -36,7 +36,7 @@
     "android": "expo start --android",
     "ios": "expo start --ios",
     "web": "expo start --web",
-    "test": "node --experimental-strip-types --no-warnings --test tests/pricing.test.mjs",
+    "test": "node --experimental-strip-types --no-warnings --test tests/pricing.test.mjs tests/tab-session.test.mjs",
     "check:no-admin-in-app": "node scripts/check-no-admin-in-app.mjs",
     "check:driver-contrast": "node scripts/check-driver-contrast.mjs"
   },
