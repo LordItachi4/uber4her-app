@@ -29,7 +29,7 @@ export default function RootLayout() {
         >
           <Stack.Screen name="index" options={{ headerShown: false }} />
           <Stack.Screen name="sign-in" options={{ title: BRAND }} />
-          <Stack.Screen name="rider/index" options={{ title: 'Book a ride', headerBackVisible: false }} />
+          <Stack.Screen name="rider/index" options={{ title: 'Book a ride', headerShown: false }} />
           <Stack.Screen name="rider/ride/[id]" options={{ title: 'Your ride' }} />
           <Stack.Screen name="driver" options={{ headerShown: false }} />
           {/* Public page for a shared trip link (Task D2). No sign-in needed. */}
